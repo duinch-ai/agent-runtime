@@ -18,11 +18,16 @@ Zero-dependency Go port of `agent-runtime-template`: a reusable, framework-agnos
 # Run tests
 go test -v ./...
 
-# Build standalone binaries
+# Start the embedded Web UI to manage local coding agents
+go run ./cmd/web-ui
+# Open http://127.0.0.1:4317
+
+# Or build standalone binaries
+go build -o bin/agent-runtime-ui ./cmd/web-ui
 go build ./cmd/sealed-task
 go build ./cmd/cli-chat
 
-# Run live examples against locally installed `agy` (or pass `claude-code-cli` / `codex-cli`)
+# Run live CLI examples against locally installed `agy` (or pass `claude-code-cli` / `codex-cli`)
 go run ./cmd/sealed-task antigravity-cli
 go run ./cmd/cli-chat antigravity-cli "Check the app status"
 ```
@@ -38,8 +43,10 @@ pkg/
 ├── drivers/     # AcpDriver, Antigravity (agy), ClaudeCodeDriver, CodexDriver, OpenCodeDriver
 ├── discovery/   # CLI definitions, PATH + login-shell discovery, version/auth/model probes, settings store
 ├── session/     # AgentSession (resume + bounded handoff + event stream) + Memory/JSON SessionStore
-└── service/     # AgentRuntimeService facade
+├── service/     # AgentRuntimeService facade
+└── webui/       # Embedded dark-mode Web UI (//go:embed) + REST/SSE management API
 cmd/
+├── web-ui/      # Local web dashboard (default http://127.0.0.1:4317)
 ├── sealed-task/ # Sealed one-off turn example
 └── cli-chat/    # Multi-turn session + tool call example
 ```

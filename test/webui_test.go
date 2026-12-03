@@ -1,0 +1,124 @@
+package test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"agent-runtime-go/pkg/service"
+	"agent-runtime-go/pkg/types"
+	"agent-runtime-go/pkg/webui"
+)
+
+func TestWebUIServesEmbeddedAssetsAndAPI(t *testing.T) {
+	ctx := context.Background()
+	svc := service.NewAgentRuntimeService(types.AgentHostConfig{
+		AppID:         "ui-test",
+		AppName:       "UI Test",
+		DataDirectory: t.TempDir(),
+	}, nil)
+	if err := svc.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close(ctx) }()
+
+	ui := webui.NewServer(svc)
+	ts := httptest.NewServer(ui.Handler())
+	defer ts.Close()
+
+	// 1. Serves embedded index.html
+	resp, err := http.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(buf.String(), "Coding agents on this computer") {
+		t.Fatalf("expected embedded index.html, got status=%d", resp.StatusCode)
+	}
+
+	// 2. Lists built-in runtimes
+	resp, err = http.Get(ts.URL + "/api/runtimes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listPayload struct {
+		Runtimes []webui.RuntimeView `json:"runtimes"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&listPayload)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || len(listPayload.Runtimes) != 4 {
+		t.Fatalf("expected 4 built-in runtimes, got status=%d count=%d", resp.StatusCode, len(listPayload.Runtimes))
+	}
+
+	// 3. Updates runtime enabled & permissionMode
+	req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/runtimes/antigravity-cli",
+		bytes.NewBufferString(`{"enabled":true,"permissionMode":"auto"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updated webui.RuntimeView
+	_ = json.NewDecoder(resp.Body).Decode(&updated)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || !updated.Enabled || updated.PermissionMode != "auto" {
+		t.Fatalf("unexpected updated runtime: status=%d %+v", resp.StatusCode, updated)
+	}
+
+	// 4. Rejects invalid permissionMode
+	req, _ = http.NewRequest(http.MethodPatch, ts.URL+"/api/runtimes/antigravity-cli",
+		bytes.NewBufferString(`{"permissionMode":"bogus-mode"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 400 {
+		t.Fatalf("expected 400 for invalid permission mode, got %d", resp.StatusCode)
+	}
+
+	// 5. Sets default runtime
+	resp, err = http.Post(ts.URL+"/api/runtimes/claude-code-cli/default", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("expected 200 setting default, got %d", resp.StatusCode)
+	}
+
+	// 6. Registers and unregisters a custom ACP agent
+	resp, err = http.Post(ts.URL+"/api/runtimes/acp", "application/json", bytes.NewBufferString(`{
+		"id": "agent.acme.demo.helper",
+		"name": "Acme Helper",
+		"binary": "acme-helper-nonexistent",
+		"args": ["acp"],
+		"httpMcp": true
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var added webui.RuntimeView
+	_ = json.NewDecoder(resp.Body).Decode(&added)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 201 || added.ID != "agent.acme.demo.helper" || !added.IsPlugin {
+		t.Fatalf("unexpected custom ACP register response: status=%d %+v", resp.StatusCode, added)
+	}
+
+	req, _ = http.NewRequest(http.MethodDelete, ts.URL+"/api/runtimes/acp/agent.acme.demo.helper", nil)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("expected 200 deleting custom ACP agent, got %d", resp.StatusCode)
+	}
+}
