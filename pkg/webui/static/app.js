@@ -244,6 +244,22 @@
     renderList();
   }
 
+  function renderAuthValue(auth) {
+    const status = auth?.status || "unknown";
+    let badge = `<span class="row-subtitle">Not verified (load models to check)</span>`;
+    if (status === "signed-in") {
+      badge = `<span class="pill pill-success">Signed in</span>`;
+    } else if (status === "signed-out") {
+      badge = `<span class="pill pill-warn">Signed out</span>`;
+    }
+    const account = auth?.account ? ` <span>· ${esc(auth.account)}</span>` : "";
+    const billing =
+      auth?.billing && auth.billing !== "unknown"
+        ? ` <span class="pill">${esc(auth.billing)}</span>`
+        : "";
+    return `${badge}${account}${billing}`;
+  }
+
   function renderDetail() {
     const rt = findRuntime(state.selectedId);
     if (!rt) {
@@ -380,7 +396,7 @@
           <div class="kv-label">Binary path</div>
           <div class="kv-value mono">${esc(rt.binaryPath || "Not found")}${rt.binarySource ? ` <span class="pill">${esc(rt.binarySource)}</span>` : ""}</div>
           <div class="kv-label">Account / Auth</div>
-          <div class="kv-value">${esc(rt.auth?.status || "unknown")}${rt.auth?.account ? ` · ${esc(rt.auth.account)}` : ""}${rt.auth?.billing && rt.auth.billing !== "unknown" ? ` <span class="pill">${esc(rt.auth.billing)}</span>` : ""}</div>
+          <div class="kv-value">${renderAuthValue(rt.auth)}</div>
           ${rt.loginCommand ? `<div class="kv-label">Login command</div><div class="kv-value mono">${esc(rt.loginCommand)}</div>` : ""}
           ${actionCmd ? `<div class="kv-label">${actionLabel} command</div><div class="kv-value mono">${esc(actionCmd)}</div>` : ""}
           ${(rt.limits || []).length ? `<div class="kv-label">Usage limits</div><div class="kv-value">${renderLimits(rt.limits)}</div>` : ""}
@@ -692,6 +708,10 @@
     try {
       const data = await apiJSON(`/api/runtimes/${encodeURIComponent(id)}/models?recheck=${recheck ? "true" : "false"}`);
       state.modelsByRuntime.set(id, data.models || []);
+      if (data.runtime) {
+        const idx = state.runtimes.findIndex((r) => r.id === id);
+        if (idx >= 0) state.runtimes[idx] = data.runtime;
+      }
     } catch (err) {
       showToast(err.message);
     } finally {

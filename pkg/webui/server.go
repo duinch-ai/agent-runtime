@@ -232,9 +232,15 @@ func (s *Server) handleGetModels(w http.ResponseWriter, r *http.Request) {
 	if models == nil {
 		models = []types.AgentModel{}
 	}
+	var updated *RuntimeView
+	if st, err := s.svc.Status(r.Context(), id, false); err == nil {
+		v := s.toView(st)
+		updated = &v
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"models":    models,
 		"selection": s.getSelection(),
+		"runtime":   updated,
 	})
 }
 

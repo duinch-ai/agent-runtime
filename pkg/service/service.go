@@ -76,6 +76,7 @@ type AgentRuntimeService struct {
 	bridges      map[string]registeredBridge
 	modelsCache  map[types.AgentRuntimeID][]types.AgentModel
 	limitsCache  map[types.AgentRuntimeID]cachedLimits
+	authCache    map[types.AgentRuntimeID]types.AgentRuntimeAuthStatus
 }
 
 func NewAgentRuntimeService(cfg types.AgentHostConfig, externalBridgeURL func() string) *AgentRuntimeService {
@@ -91,6 +92,7 @@ func NewAgentRuntimeService(cfg types.AgentHostConfig, externalBridgeURL func() 
 		bridges:           make(map[string]registeredBridge),
 		modelsCache:       make(map[types.AgentRuntimeID][]types.AgentModel),
 		limitsCache:       make(map[types.AgentRuntimeID]cachedLimits),
+		authCache:         make(map[types.AgentRuntimeID]types.AgentRuntimeAuthStatus),
 	}
 }
 
@@ -194,6 +196,13 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 		}
 		status.Diagnostics = append(status.Diagnostics, types.AgentRuntimeDiagnostic{Code: code, Message: err.Error()})
 	}
+	if auth.Status == types.AuthUnknown {
+		s.mu.Lock()
+		if cached, ok := s.authCache[id]; ok {
+			auth.Status = cached
+		}
+		s.mu.Unlock()
+	}
 	if auth.Status == types.AuthSignedOut {
 		status.Diagnostics = append(status.Diagnostics, types.AgentRuntimeDiagnostic{
 			Code:    types.DiagSignedOut,
@@ -253,6 +262,9 @@ func (s *AgentRuntimeService) UpdateRuntime(ctx context.Context, id types.AgentR
 	}
 	s.mu.Lock()
 	delete(s.modelsCache, id)
+	if req.BinaryPath != nil {
+		delete(s.authCache, id)
+	}
 	s.mu.Unlock()
 	return s.Status(ctx, id, req.BinaryPath != nil)
 }
@@ -294,6 +306,11 @@ func (s *AgentRuntimeService) GetModels(ctx context.Context, runtimeID types.Age
 		}
 		s.mu.Lock()
 		s.modelsCache[id] = probed.Models
+		if probed.SignedOut {
+			s.authCache[id] = types.AuthSignedOut
+		} else if len(probed.Models) > 0 {
+			s.authCache[id] = types.AuthSignedIn
+		}
 		s.mu.Unlock()
 		all = append(all, probed.Models...)
 	}
