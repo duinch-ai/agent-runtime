@@ -1,13 +1,16 @@
 package webui
 
 import (
+	"bufio"
 	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -32,6 +35,8 @@ type RuntimeView struct {
 	PermissionModes []types.AgentPermissionMode `json:"permissionModes"`
 	LoginCommand    string                      `json:"loginCommand,omitempty"`
 	InstallURL      string                      `json:"installUrl,omitempty"`
+	InstallCommand  string                      `json:"installCommand,omitempty"`
+	UpdateCommand   string                      `json:"updateCommand,omitempty"`
 	UpdateAvailable bool                        `json:"updateAvailable"`
 	IsDefault       bool                        `json:"isDefault"`
 	IsPlugin        bool                        `json:"isPlugin"`
@@ -93,6 +98,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/runtimes/{id}/default", s.handleSetDefault)
 	s.mux.HandleFunc("GET /api/runtimes/{id}/models", s.handleGetModels)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/test", s.handleTestRuntime)
+	s.mux.HandleFunc("POST /api/runtimes/{id}/install", s.handleInstallRuntime)
 	s.mux.HandleFunc("POST /api/runtimes/acp", s.handleRegisterAcp)
 	s.mux.HandleFunc("DELETE /api/runtimes/acp/{id}", s.handleUnregisterAcp)
 
@@ -117,6 +123,8 @@ func (s *Server) toView(st types.AgentRuntimeStatus) RuntimeView {
 		PermissionModes:    types.AgentPermissionModes(st.ID),
 		LoginCommand:       def.LoginCommand,
 		InstallURL:         def.InstallURL,
+		InstallCommand:     strings.Join(def.InstallCommand, " "),
+		UpdateCommand:      strings.Join(def.UpdateCommand, " "),
 		UpdateAvailable:    updateAvail,
 		IsDefault:          st.ID == s.getDefaultRuntime(),
 		IsPlugin:           types.IsPluginAgentRuntimeID(st.ID),
@@ -356,6 +364,169 @@ func (s *Server) handleTestRuntime(w http.ResponseWriter, r *http.Request) {
 		"error":  res.Outcome.Error,
 		"text":   res.Text,
 	})
+}
+
+func (s *Server) handleInstallRuntime(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	if !types.IsAgentRuntimeID(id) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	def, ok := discovery.FindAgentRuntimeDefinition(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "runtime not found")
+		return
+	}
+
+	var body struct {
+		Action string `json:"action"` // "install" | "update"
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+
+	cmdArgs := def.InstallCommand
+	if body.Action == "update" && len(def.UpdateCommand) > 0 {
+		cmdArgs = def.UpdateCommand
+	} else if len(cmdArgs) == 0 && len(def.UpdateCommand) > 0 {
+		cmdArgs = def.UpdateCommand
+	}
+	if len(cmdArgs) == 0 {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s does not support in-app install/update", def.Name))
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	var sseMu sync.Mutex
+	sendSSE := func(event string, data any) {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return
+		}
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
+		flusher.Flush()
+	}
+
+	// Build full PATH including login shell & common binary directories (nvm, homebrew, etc.)
+	pathParts := []string{}
+	if p := os.Getenv("PATH"); p != "" {
+		pathParts = append(pathParts, p)
+	}
+	if sp := discovery.LoginShellPath(false); sp != "" {
+		pathParts = append(pathParts, sp)
+	}
+	pathParts = append(pathParts, discovery.CommonBinaryDirectories("")...)
+	fullPath := strings.Join(pathParts, string(os.PathListSeparator))
+
+	exePath := resolveInPath(cmdArgs[0], fullPath)
+	if exePath == "" {
+		sendSSE("error", map[string]string{
+			"message": fmt.Sprintf("Executable %q not found on PATH", cmdArgs[0]),
+		})
+		return
+	}
+
+	sendSSE("log", map[string]string{"line": "$ " + strings.Join(cmdArgs, " ")})
+
+	cmd := exec.CommandContext(r.Context(), exePath, cmdArgs[1:]...)
+	env := os.Environ()
+	updatedEnv := make([]string, 0, len(env)+1)
+	pathSet := false
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "PATH=") {
+			updatedEnv = append(updatedEnv, "PATH="+fullPath)
+			pathSet = true
+		} else {
+			updatedEnv = append(updatedEnv, kv)
+		}
+	}
+	if !pathSet {
+		updatedEnv = append(updatedEnv, "PATH="+fullPath)
+	}
+	cmd.Env = updatedEnv
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		sendSSE("error", map[string]string{"message": err.Error()})
+		return
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		sendSSE("error", map[string]string{"message": err.Error()})
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		sendSSE("error", map[string]string{"message": err.Error()})
+		return
+	}
+
+	var wg sync.WaitGroup
+	streamPipe := func(rd io.Reader) {
+		defer wg.Done()
+		reader := bufio.NewReaderSize(rd, 32*1024)
+		for {
+			line, rerr := reader.ReadString('\n')
+			if len(line) > 0 {
+				sendSSE("log", map[string]string{"line": strings.TrimRight(line, "\r\n")})
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}
+	wg.Add(2)
+	go streamPipe(stdout)
+	go streamPipe(stderr)
+	wg.Wait()
+
+	waitErr := cmd.Wait()
+	st, statusErr := s.svc.Status(context.Background(), id, true)
+	var view *RuntimeView
+	if statusErr == nil {
+		v := s.toView(st)
+		view = &v
+	}
+	if waitErr != nil {
+		sendSSE("done", map[string]any{
+			"ok":      false,
+			"error":   waitErr.Error(),
+			"runtime": view,
+		})
+		return
+	}
+	sendSSE("done", map[string]any{
+		"ok":      true,
+		"runtime": view,
+	})
+}
+
+func resolveInPath(name, pathEnv string) string {
+	if filepath.IsAbs(name) {
+		return name
+	}
+	for _, dir := range strings.Split(pathEnv, string(os.PathListSeparator)) {
+		if dir == "" {
+			continue
+		}
+		cand := filepath.Join(dir, name)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand
+		}
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	return ""
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

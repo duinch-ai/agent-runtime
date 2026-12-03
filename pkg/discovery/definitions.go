@@ -27,26 +27,30 @@ type AcpRuntimeConfig struct {
 }
 
 type AgentRuntimeDefinition struct {
-	ID            types.AgentRuntimeID
-	Name          string
-	Binaries      []string
-	BundledPaths  map[string][]BundledPath
-	VersionArgs   []string
-	TestedVersion string
-	LoginCommand  string
-	InstallURL    string
-	ACP           *AcpRuntimeConfig
+	ID             types.AgentRuntimeID
+	Name           string
+	Binaries       []string
+	BundledPaths   map[string][]BundledPath
+	VersionArgs    []string
+	TestedVersion  string
+	LoginCommand   string
+	InstallURL     string
+	InstallCommand []string
+	UpdateCommand  []string
+	ACP            *AcpRuntimeConfig
 }
 
 var BuiltInDefinitions = map[types.AgentRuntimeID]AgentRuntimeDefinition{
 	types.RuntimeClaudeCode: {
-		ID:            types.RuntimeClaudeCode,
-		Name:          "Claude Code",
-		Binaries:      []string{"claude"},
-		VersionArgs:   []string{"--version"},
-		TestedVersion: "2.1.302",
-		LoginCommand:  "claude auth login",
-		InstallURL:    "https://docs.anthropic.com/en/docs/claude-code/setup",
+		ID:             types.RuntimeClaudeCode,
+		Name:           "Claude Code",
+		Binaries:       []string{"claude"},
+		VersionArgs:    []string{"--version"},
+		TestedVersion:  "2.1.302",
+		LoginCommand:   "claude auth login",
+		InstallURL:     "https://docs.anthropic.com/en/docs/claude-code/setup",
+		InstallCommand: []string{"npm", "install", "-g", "@anthropic-ai/claude-code@latest"},
+		UpdateCommand:  []string{"npm", "install", "-g", "@anthropic-ai/claude-code@latest"},
 	},
 	types.RuntimeCodex: {
 		ID:       types.RuntimeCodex,
@@ -60,19 +64,23 @@ var BuiltInDefinitions = map[types.AgentRuntimeID]AgentRuntimeDefinition{
 				{Path: "~/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", Source: types.SourceChatGPTApp},
 			},
 		},
-		VersionArgs:   []string{"--version"},
-		TestedVersion: "0.163.0",
-		LoginCommand:  "codex login",
-		InstallURL:    "https://developers.openai.com/codex/cli",
+		VersionArgs:    []string{"--version"},
+		TestedVersion:  "0.163.0",
+		LoginCommand:   "codex login",
+		InstallURL:     "https://developers.openai.com/codex/cli",
+		InstallCommand: []string{"npm", "install", "-g", "@openai/codex@latest"},
+		UpdateCommand:  []string{"npm", "install", "-g", "@openai/codex@latest"},
 	},
 	types.RuntimeOpenCode: {
-		ID:            types.RuntimeOpenCode,
-		Name:          "OpenCode",
-		Binaries:      []string{"opencode"},
-		VersionArgs:   []string{"--version"},
-		TestedVersion: "2.1.0",
-		LoginCommand:  "opencode auth login",
-		InstallURL:    "https://opencode.ai/v2/docs/",
+		ID:             types.RuntimeOpenCode,
+		Name:           "OpenCode",
+		Binaries:       []string{"opencode"},
+		VersionArgs:    []string{"--version"},
+		TestedVersion:  "2.1.0",
+		LoginCommand:   "opencode auth login",
+		InstallURL:     "https://opencode.ai/v2/docs/",
+		InstallCommand: []string{"npm", "install", "-g", "opencode-ai@latest"},
+		UpdateCommand:  []string{"opencode", "upgrade"},
 	},
 	types.RuntimeAntigravity: {
 		ID:            types.RuntimeAntigravity,

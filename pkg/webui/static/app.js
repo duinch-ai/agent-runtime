@@ -246,6 +246,12 @@
     const incompatible = hasDiagnostic(rt, "runtime-incompatible");
     const canToggle = rt.installed && !incompatible;
 
+    const canInstall = !rt.installed && Boolean(rt.installCommand);
+    const canUpdate = rt.installed && Boolean(rt.updateCommand);
+    const needsUpdate = rt.updateAvailable || incompatible;
+    const actionLabel = canInstall ? "Install" : "Update";
+    const actionCmd = canInstall ? rt.installCommand : rt.updateCommand;
+
     const diagsHtml = (rt.diagnostics || [])
       .map(
         (d) => `<div class="diag-box">
@@ -254,6 +260,13 @@
         </div>`
       )
       .join("");
+
+    const installActionHtml =
+      canInstall || canUpdate
+        ? `<button id="install-runtime-btn" class="btn ${canInstall || needsUpdate ? "btn-primary" : "btn-secondary"} btn-sm" type="button" title="${esc(actionCmd)}">${actionLabel}</button>`
+        : rt.installUrl
+          ? `<a class="btn btn-secondary btn-sm" href="${esc(rt.installUrl)}" target="_blank" rel="noreferrer">Install guide</a>`
+          : "";
 
     const modelsHtml = isLoadingModels
       ? `<div class="row-subtitle">Probing models from ${esc(rt.name)}…</div>`
@@ -315,7 +328,10 @@
       <div class="section-card">
         <div class="section-header">
           <h2 class="section-title">Environment &amp; Status</h2>
-          <button id="detail-recheck-btn" class="btn btn-secondary btn-sm" type="button">Recheck</button>
+          <div style="display:flex; gap:8px; align-items:center;">
+            ${installActionHtml}
+            <button id="detail-recheck-btn" class="btn btn-secondary btn-sm" type="button">Recheck</button>
+          </div>
         </div>
         <div class="kv-grid">
           <div class="kv-label">Status</div>
@@ -327,8 +343,11 @@
           <div class="kv-label">Account / Auth</div>
           <div class="kv-value">${esc(rt.auth?.status || "unknown")}${rt.auth?.account ? ` · ${esc(rt.auth.account)}` : ""}${rt.auth?.billing && rt.auth.billing !== "unknown" ? ` <span class="pill">${esc(rt.auth.billing)}</span>` : ""}</div>
           ${rt.loginCommand ? `<div class="kv-label">Login command</div><div class="kv-value mono">${esc(rt.loginCommand)}</div>` : ""}
+          ${actionCmd ? `<div class="kv-label">${actionLabel} command</div><div class="kv-value mono">${esc(actionCmd)}</div>` : ""}
         </div>
         ${diagsHtml}
+        <div id="install-console" class="console-output hidden"></div>
+        <div id="install-meta" class="console-meta hidden"></div>
       </div>
 
       <div class="section-card">
@@ -458,9 +477,89 @@
       }
     });
 
+    document.getElementById("install-runtime-btn")?.addEventListener("click", () => {
+      runInstallOrUpdate(rt.id, canInstall ? "install" : "update");
+    });
     document.getElementById("load-models-btn")?.addEventListener("click", () => loadModels(rt.id, models.length > 0));
     document.getElementById("run-test-btn")?.addEventListener("click", () => runLiveTest(rt.id));
     document.getElementById("stop-test-btn")?.addEventListener("click", stopActiveTest);
+  }
+
+  async function runInstallOrUpdate(id, action) {
+    const btn = document.getElementById("install-runtime-btn");
+    const consoleEl = document.getElementById("install-console");
+    const metaEl = document.getElementById("install-meta");
+    if (!btn || !consoleEl || !metaEl) return;
+
+    btn.disabled = true;
+    btn.textContent = action === "install" ? "Installing…" : "Updating…";
+    consoleEl.classList.remove("hidden");
+    metaEl.classList.remove("hidden");
+    consoleEl.textContent = "";
+    metaEl.textContent = "Running…";
+
+    try {
+      const res = await fetch(`/api/runtimes/${encodeURIComponent(id)}/install`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok || !res.body) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() || "";
+
+        for (const frame of parts) {
+          let eventType = "message";
+          let dataStr = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) eventType = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+          }
+          if (!dataStr) continue;
+          const payload = JSON.parse(dataStr);
+          if (eventType === "log") {
+            consoleEl.textContent += (payload.line || "") + "\n";
+          } else if (eventType === "error") {
+            consoleEl.textContent += `[error] ${payload.message || "Unknown error"}\n`;
+            metaEl.textContent = "Failed";
+          } else if (eventType === "done") {
+            if (payload.runtime) {
+              const idx = state.runtimes.findIndex((r) => r.id === id);
+              if (idx >= 0) state.runtimes[idx] = payload.runtime;
+            }
+            if (payload.ok) {
+              metaEl.textContent = "Completed — rechecked runtime status.";
+              showToast(`${action === "install" ? "Installed" : "Updated"} ${findRuntime(id)?.name || id}`);
+              setTimeout(() => {
+                if (state.selectedId === id) renderDetail();
+              }, 900);
+            } else {
+              consoleEl.textContent += `\n[error] ${payload.error || "Command exited with error"}\n`;
+              metaEl.textContent = "Failed";
+              btn.disabled = false;
+              btn.textContent = action === "install" ? "Install" : "Update";
+            }
+          }
+          consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+      }
+    } catch (err) {
+      consoleEl.textContent += `[error] ${err.message}\n`;
+      metaEl.textContent = "Failed";
+      btn.disabled = false;
+      btn.textContent = action === "install" ? "Install" : "Update";
+    }
   }
 
   async function apiJSON(url, opts = {}) {

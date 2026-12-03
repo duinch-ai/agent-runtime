@@ -55,6 +55,11 @@ func TestWebUIServesEmbeddedAssetsAndAPI(t *testing.T) {
 	if resp.StatusCode != 200 || len(listPayload.Runtimes) != 4 {
 		t.Fatalf("expected 4 built-in runtimes, got status=%d count=%d", resp.StatusCode, len(listPayload.Runtimes))
 	}
+	for _, r := range listPayload.Runtimes {
+		if r.ID == types.RuntimeOpenCode && (r.InstallCommand == "" || r.UpdateCommand == "") {
+			t.Fatalf("expected install/update commands for OpenCode, got %+v", r)
+		}
+	}
 
 	// 3. Updates runtime enabled & permissionMode
 	req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/runtimes/antigravity-cli",
