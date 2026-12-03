@@ -80,7 +80,7 @@ var BuiltInDefinitions = map[types.AgentRuntimeID]AgentRuntimeDefinition{
 		LoginCommand:   "opencode auth login",
 		InstallURL:     "https://opencode.ai/v2/docs/",
 		InstallCommand: []string{"npm", "install", "-g", "opencode-ai@latest"},
-		UpdateCommand:  []string{"opencode", "upgrade"},
+		UpdateCommand:  []string{"opencode", "upgrade", "--major"},
 	},
 	types.RuntimeAntigravity: {
 		ID:            types.RuntimeAntigravity,

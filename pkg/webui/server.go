@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -477,7 +478,8 @@ func (s *Server) handleInstallRuntime(w http.ResponseWriter, r *http.Request) {
 		for {
 			line, rerr := reader.ReadString('\n')
 			if len(line) > 0 {
-				sendSSE("log", map[string]string{"line": strings.TrimRight(line, "\r\n")})
+				clean := ansiEscapeRe.ReplaceAllString(strings.TrimRight(line, "\r\n"), "")
+				sendSSE("log", map[string]string{"line": clean})
 			}
 			if rerr != nil {
 				return
@@ -509,6 +511,8 @@ func (s *Server) handleInstallRuntime(w http.ResponseWriter, r *http.Request) {
 		"runtime": view,
 	})
 }
+
+var ansiEscapeRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 
 func resolveInPath(name, pathEnv string) string {
 	if filepath.IsAbs(name) {
