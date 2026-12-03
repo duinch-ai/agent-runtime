@@ -59,6 +59,11 @@ type registeredBridge struct {
 	handlers types.HttpBridgeHandlers
 }
 
+type cachedLimits struct {
+	limits  []types.AgentUsageLimit
+	checked time.Time
+}
+
 // AgentRuntimeService is the main entry point for managing local coding-agent CLIs.
 type AgentRuntimeService struct {
 	Host              types.ResolvedHostConfig
@@ -70,6 +75,7 @@ type AgentRuntimeService struct {
 	bridgeServer *bridge.LoopbackMcpBridgeServer
 	bridges      map[string]registeredBridge
 	modelsCache  map[types.AgentRuntimeID][]types.AgentModel
+	limitsCache  map[types.AgentRuntimeID]cachedLimits
 }
 
 func NewAgentRuntimeService(cfg types.AgentHostConfig, externalBridgeURL func() string) *AgentRuntimeService {
@@ -84,6 +90,7 @@ func NewAgentRuntimeService(cfg types.AgentHostConfig, externalBridgeURL func() 
 		externalBridgeURL: externalBridgeURL,
 		bridges:           make(map[string]registeredBridge),
 		modelsCache:       make(map[types.AgentRuntimeID][]types.AgentModel),
+		limitsCache:       make(map[types.AgentRuntimeID]cachedLimits),
 	}
 }
 
@@ -200,8 +207,41 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 	status.BinarySource = bin.Source
 	status.Version = version
 	status.Auth = auth
+	status.Limits = s.getLimits(probeCtx, id, bin.Path, auth, env, recheck)
 	status.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 	return status, nil
+}
+
+func (s *AgentRuntimeService) getLimits(
+	ctx context.Context,
+	id types.AgentRuntimeID,
+	binaryPath string,
+	auth types.AgentRuntimeAuth,
+	env map[string]string,
+	recheck bool,
+) []types.AgentUsageLimit {
+	if id != types.RuntimeClaudeCode && id != types.RuntimeCodex {
+		return nil
+	}
+	s.mu.Lock()
+	if !recheck {
+		if entry, ok := s.limitsCache[id]; ok && time.Since(entry.checked) < 60*time.Second {
+			s.mu.Unlock()
+			return entry.limits
+		}
+	}
+	s.mu.Unlock()
+
+	dir := os.TempDir()
+	if folder, err := discovery.CreatePrivateFolder(filepath.Join(s.root, "probes"), string(id)+"-limits"); err == nil {
+		dir = folder.Path
+		defer func() { _ = folder.Remove() }()
+	}
+	limits := discovery.ProbeLimits(ctx, binaryPath, id, auth, env, dir, s.Host)
+	s.mu.Lock()
+	s.limitsCache[id] = cachedLimits{limits: limits, checked: time.Now()}
+	s.mu.Unlock()
+	return limits
 }
 
 func (s *AgentRuntimeService) UpdateRuntime(ctx context.Context, id types.AgentRuntimeID, req types.UpdateAgentRuntimeRequest) (types.AgentRuntimeStatus, error) {

@@ -383,6 +383,7 @@
           <div class="kv-value">${esc(rt.auth?.status || "unknown")}${rt.auth?.account ? ` · ${esc(rt.auth.account)}` : ""}${rt.auth?.billing && rt.auth.billing !== "unknown" ? ` <span class="pill">${esc(rt.auth.billing)}</span>` : ""}</div>
           ${rt.loginCommand ? `<div class="kv-label">Login command</div><div class="kv-value mono">${esc(rt.loginCommand)}</div>` : ""}
           ${actionCmd ? `<div class="kv-label">${actionLabel} command</div><div class="kv-value mono">${esc(actionCmd)}</div>` : ""}
+          ${(rt.limits || []).length ? `<div class="kv-label">Usage limits</div><div class="kv-value">${renderLimits(rt.limits)}</div>` : ""}
         </div>
         ${diagsHtml}
         <div id="install-console" class="console-output hidden"></div>
