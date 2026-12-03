@@ -33,21 +33,29 @@ type ModelSelection struct {
 	ReasoningLevel string               `json:"reasoningLevel,omitempty"`
 }
 
+type RuntimeModelPref struct {
+	Model          string `json:"model"`
+	ReasoningLevel string `json:"reasoningLevel,omitempty"`
+}
+
 type uiPrefs struct {
-	DefaultRuntime types.AgentRuntimeID `json:"defaultRuntime,omitempty"`
-	Selection      *ModelSelection      `json:"selection,omitempty"`
+	DefaultRuntime types.AgentRuntimeID                    `json:"defaultRuntime,omitempty"`
+	Selection      *ModelSelection                         `json:"selection,omitempty"`
+	RuntimeModels  map[types.AgentRuntimeID]RuntimeModelPref `json:"runtimeModels,omitempty"`
 }
 
 type RuntimeView struct {
 	types.AgentRuntimeStatus
-	PermissionModes []types.AgentPermissionMode `json:"permissionModes"`
-	LoginCommand    string                      `json:"loginCommand,omitempty"`
-	InstallURL      string                      `json:"installUrl,omitempty"`
-	InstallCommand  string                      `json:"installCommand,omitempty"`
-	UpdateCommand   string                      `json:"updateCommand,omitempty"`
-	UpdateAvailable bool                        `json:"updateAvailable"`
-	IsDefault       bool                        `json:"isDefault"`
-	IsPlugin        bool                        `json:"isPlugin"`
+	PermissionModes       []types.AgentPermissionMode `json:"permissionModes"`
+	LoginCommand          string                      `json:"loginCommand,omitempty"`
+	InstallURL            string                      `json:"installUrl,omitempty"`
+	InstallCommand        string                      `json:"installCommand,omitempty"`
+	UpdateCommand         string                      `json:"updateCommand,omitempty"`
+	DefaultModel          string                      `json:"defaultModel,omitempty"`
+	DefaultReasoningLevel string                      `json:"defaultReasoningLevel,omitempty"`
+	UpdateAvailable       bool                        `json:"updateAvailable"`
+	IsDefault             bool                        `json:"isDefault"`
+	IsPlugin              bool                        `json:"isPlugin"`
 }
 
 // Server exposes a self-contained HTTP API and embedded SPA for managing agent runtimes.
@@ -150,16 +158,21 @@ func (s *Server) toView(st types.AgentRuntimeStatus) RuntimeView {
 			updateAvail = true
 		}
 	}
+	s.mu.Lock()
+	rmPref := s.prefs.RuntimeModels[st.ID]
+	s.mu.Unlock()
 	return RuntimeView{
-		AgentRuntimeStatus: st,
-		PermissionModes:    types.AgentPermissionModes(st.ID),
-		LoginCommand:       def.LoginCommand,
-		InstallURL:         def.InstallURL,
-		InstallCommand:     strings.Join(def.InstallCommand, " "),
-		UpdateCommand:      strings.Join(def.UpdateCommand, " "),
-		UpdateAvailable:    updateAvail,
-		IsDefault:          st.ID == s.getDefaultRuntime(),
-		IsPlugin:           types.IsPluginAgentRuntimeID(st.ID),
+		AgentRuntimeStatus:    st,
+		PermissionModes:       types.AgentPermissionModes(st.ID),
+		LoginCommand:          def.LoginCommand,
+		InstallURL:            def.InstallURL,
+		InstallCommand:        strings.Join(def.InstallCommand, " "),
+		UpdateCommand:         strings.Join(def.UpdateCommand, " "),
+		DefaultModel:          rmPref.Model,
+		DefaultReasoningLevel: rmPref.ReasoningLevel,
+		UpdateAvailable:       updateAvail,
+		IsDefault:             st.ID == s.getDefaultRuntime(),
+		IsPlugin:              types.IsPluginAgentRuntimeID(st.ID),
 	}
 }
 
@@ -282,7 +295,13 @@ func (s *Server) handlePutSelection(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	s.prefs.Selection = &sel
-	s.prefs.DefaultRuntime = sel.Runtime
+	if s.prefs.RuntimeModels == nil {
+		s.prefs.RuntimeModels = make(map[types.AgentRuntimeID]RuntimeModelPref)
+	}
+	s.prefs.RuntimeModels[sel.Runtime] = RuntimeModelPref{
+		Model:          sel.Model,
+		ReasoningLevel: sel.ReasoningLevel,
+	}
 	s.savePrefsLocked()
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"selection": sel})

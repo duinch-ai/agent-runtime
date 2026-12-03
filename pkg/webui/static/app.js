@@ -299,10 +299,7 @@
         ? `<div class="model-list">
             ${models
               .map((m) => {
-                const isSelected =
-                  state.selection &&
-                  state.selection.runtime === rt.id &&
-                  state.selection.model === m.id;
+                const isSelected = rt.defaultModel === m.id;
                 const levels = m.nativeReasoningLevels || [];
                 return `<div class="model-item ${isSelected ? "selected" : ""}" data-select-model="${esc(m.id)}" data-default-level="${esc(levels[0] || "")}">
                   <div>
@@ -312,7 +309,7 @@
                   <div class="chip-row">
                     ${levels
                       .map((lvl) => {
-                        const activeLvl = isSelected && state.selection.reasoningLevel === lvl;
+                        const activeLvl = isSelected && rt.defaultReasoningLevel === lvl;
                         return `<button type="button" class="pill pill-btn ${activeLvl ? "active" : ""}" data-select-model="${esc(m.id)}" data-select-level="${esc(lvl)}">${esc(lvl)}</button>`;
                       })
                       .join("")}
@@ -324,10 +321,8 @@
           </div>`
         : `<div class="row-subtitle">No models loaded yet. Click <strong>Load models</strong> to probe this CLI.</div>`;
 
-    const activeModelForRuntime =
-      state.selection && state.selection.runtime === rt.id ? state.selection.model : "";
-    const activeLevelForRuntime =
-      state.selection && state.selection.runtime === rt.id ? state.selection.reasoningLevel : "";
+    const activeModelForRuntime = rt.defaultModel || "";
+    const activeLevelForRuntime = rt.defaultReasoningLevel || "";
     const selectedModelObj =
       models.find((m) => m.id === activeModelForRuntime) || models[0] || null;
     const modelOptions = models.length
@@ -576,8 +571,12 @@
         body: JSON.stringify({ runtime, model, reasoningLevel }),
       });
       state.selection = data.selection;
-      pickerEl?.refreshSelection?.();
-      showToast(`Selected ${model}${reasoningLevel ? ` (${reasoningLevel})` : ""}`);
+      const rt = findRuntime(runtime);
+      if (rt) {
+        rt.defaultModel = model;
+        rt.defaultReasoningLevel = reasoningLevel;
+      }
+      showToast(`Default model for ${rt?.name || runtime}: ${model}${reasoningLevel ? ` (${reasoningLevel})` : ""}`);
       renderDetail();
     } catch (err) {
       showToast(err.message);
