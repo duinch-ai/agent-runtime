@@ -44,6 +44,15 @@ body {
   padding: 36px 20px 64px;
 }
 
+body.embed {
+  background: transparent;
+}
+
+body.embed .shell {
+  max-width: 100%;
+  padding: 8px 4px 16px;
+}
+
 /* Header */
 .page-header {
   display: flex;

@@ -1,4 +1,21 @@
 (() => {
+  const urlParams = new URLSearchParams(window.location.search);
+  const authToken = urlParams.get("token") || "";
+  if (urlParams.get("embed") === "1") {
+    document.body.classList.add("embed");
+  }
+
+  function apiURL(path) {
+    const clean = path.startsWith("/") ? `.${path}` : path;
+    return clean;
+  }
+
+  function authHeaders(extra = {}) {
+    return authToken
+      ? { Authorization: `Bearer ${authToken}`, ...extra }
+      : { ...extra };
+  }
+
   const state = {
     runtimes: [],
     selectedId: null,
@@ -597,9 +614,9 @@
     metaEl.textContent = "Running…";
 
     try {
-      const res = await fetch(`/api/runtimes/${encodeURIComponent(id)}/install`, {
+      const res = await fetch(apiURL(`/api/runtimes/${encodeURIComponent(id)}/install`), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ action }),
       });
       if (!res.ok || !res.body) {
@@ -661,8 +678,8 @@
   }
 
   async function apiJSON(url, opts = {}) {
-    const res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    const res = await fetch(apiURL(url), {
+      headers: authHeaders({ "Content-Type": "application/json", ...(opts.headers || {}) }),
       ...opts,
     });
     const data = await res.json().catch(() => ({}));
@@ -747,9 +764,9 @@
     state.activeTestAbort = controller;
 
     try {
-      const res = await fetch(`/api/runtimes/${encodeURIComponent(id)}/test`, {
+      const res = await fetch(apiURL(`/api/runtimes/${encodeURIComponent(id)}/test`), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ model, reasoningLevel, prompt }),
         signal: controller.signal,
       });

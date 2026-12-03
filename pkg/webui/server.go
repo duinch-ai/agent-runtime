@@ -3,6 +3,7 @@ package webui
 import (
 	"bufio"
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -58,18 +59,32 @@ type RuntimeView struct {
 	IsPlugin              bool                        `json:"isPlugin"`
 }
 
+// Options configures how the embedded Web UI and API are mounted.
+type Options struct {
+	// AuthToken, when non-empty, requires "Authorization: Bearer <token>" or "?token=<token>" on all /api/* requests.
+	AuthToken string
+	// AllowedOrigins restricts CORS origins for /api/* and /sdk/*. Defaults to "*" when empty.
+	AllowedOrigins []string
+}
+
 // Server exposes a self-contained HTTP API and embedded SPA for managing agent runtimes.
 type Server struct {
 	svc       *service.AgentRuntimeService
+	opts      Options
 	prefsPath string
 	mu        sync.Mutex
 	prefs     uiPrefs
 	mux       *http.ServeMux
 }
 
-func NewServer(svc *service.AgentRuntimeService) *Server {
+func NewServer(svc *service.AgentRuntimeService, opts ...Options) *Server {
+	var o Options
+	if len(opts) > 0 {
+		o = opts[0]
+	}
 	s := &Server{
 		svc:       svc,
+		opts:      o,
 		prefsPath: filepath.Join(svc.Host.DataDirectory, "ui-prefs.json"),
 		mux:       http.NewServeMux(),
 	}
@@ -80,8 +95,23 @@ func NewServer(svc *service.AgentRuntimeService) *Server {
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/sdk/") {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
+		isAPI := strings.HasPrefix(r.URL.Path, "/api/")
+		isSDK := strings.HasPrefix(r.URL.Path, "/sdk/")
+		if isAPI || isSDK {
+			origin := "*"
+			if len(s.opts.AllowedOrigins) > 0 {
+				reqOrigin := r.Header.Get("Origin")
+				origin = ""
+				for _, allowed := range s.opts.AllowedOrigins {
+					if allowed == "*" || allowed == reqOrigin {
+						origin = reqOrigin
+						break
+					}
+				}
+			}
+			if origin != "" {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 			if r.Method == http.MethodOptions {
@@ -89,8 +119,27 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
+		if isAPI && s.opts.AuthToken != "" {
+			if !s.authorized(r) {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+		}
 		s.mux.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	presented := ""
+	if auth := r.Header.Get("Authorization"); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		presented = strings.TrimSpace(auth[7:])
+	} else if q := r.URL.Query().Get("token"); q != "" {
+		presented = q
+	}
+	if presented == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(s.opts.AuthToken), []byte(presented)) == 1
 }
 
 func (s *Server) loadPrefs() {

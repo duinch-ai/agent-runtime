@@ -164,4 +164,65 @@ func TestWebUIServesEmbeddedAssetsAndAPI(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(buf.String(), "agent-model-picker") || resp.Header.Get("Access-Control-Allow-Origin") != "*" {
 		t.Fatalf("expected embedded /sdk/model-picker.js with CORS, got status=%d cors=%q", resp.StatusCode, resp.Header.Get("Access-Control-Allow-Origin"))
 	}
+
+	// 9. Serves unified /sdk/agent-runtime.js and /sdk/agent-runtime.d.ts
+	resp, err = http.Get(ts.URL + "/sdk/agent-runtime.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	_, _ = buf.ReadFrom(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(buf.String(), "agent-runtime-manager") {
+		t.Fatalf("expected embedded /sdk/agent-runtime.js, got status=%d", resp.StatusCode)
+	}
+}
+
+func TestWebUIAuthTokenEnforcement(t *testing.T) {
+	ctx := context.Background()
+	svc := service.NewAgentRuntimeService(types.AgentHostConfig{
+		AppID:         "ui-auth-test",
+		AppName:       "UI Auth Test",
+		DataDirectory: t.TempDir(),
+	}, nil)
+	if err := svc.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close(ctx) }()
+
+	ui := webui.NewServer(svc, webui.Options{AuthToken: "super-secret"})
+	ts := httptest.NewServer(ui.Handler())
+	defer ts.Close()
+
+	// Unauthenticated API request must fail with 401
+	resp, err := http.Get(ts.URL + "/api/selection")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", resp.StatusCode)
+	}
+
+	// Bearer token succeeds
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/selection", nil)
+	req.Header.Set("Authorization", "Bearer super-secret")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with Bearer token, got %d", resp.StatusCode)
+	}
+
+	// Query token succeeds (for iframe/SSE/WebView embeds)
+	resp, err = http.Get(ts.URL + "/api/selection?token=super-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with query token, got %d", resp.StatusCode)
+	}
 }
