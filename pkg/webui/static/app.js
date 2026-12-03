@@ -2,10 +2,19 @@
   const state = {
     runtimes: [],
     selectedId: null,
+    selection: null,
     modelsByRuntime: new Map(),
     loadingModels: new Set(),
     activeTestAbort: null,
   };
+
+  const pickerEl = document.querySelector("agent-model-picker");
+  if (pickerEl) {
+    pickerEl.addEventListener("change", (e) => {
+      state.selection = e.detail || null;
+      loadRuntimes(false);
+    });
+  }
 
   const listView = document.getElementById("list-view");
   const detailView = document.getElementById("detail-view");
@@ -273,25 +282,55 @@
       : models.length
         ? `<div class="model-list">
             ${models
-              .map(
-                (m) => `<div class="model-item">
+              .map((m) => {
+                const isSelected =
+                  state.selection &&
+                  state.selection.runtime === rt.id &&
+                  state.selection.model === m.id;
+                const levels = m.nativeReasoningLevels || [];
+                return `<div class="model-item ${isSelected ? "selected" : ""}" data-select-model="${esc(m.id)}" data-default-level="${esc(levels[0] || "")}">
                   <div>
-                    <div class="model-name">${esc(m.name)}</div>
+                    <div class="model-name">${isSelected ? `<span style="color:var(--accent)">✓</span>` : ""}${esc(m.name)}</div>
                     <div class="model-id mono">${esc(m.id)}</div>
                   </div>
                   <div class="chip-row">
-                    ${(m.nativeReasoningLevels || []).map((lvl) => `<span class="pill">${esc(lvl)}</span>`).join("")}
+                    ${levels
+                      .map((lvl) => {
+                        const activeLvl = isSelected && state.selection.reasoningLevel === lvl;
+                        return `<button type="button" class="pill pill-btn ${activeLvl ? "active" : ""}" data-select-model="${esc(m.id)}" data-select-level="${esc(lvl)}">${esc(lvl)}</button>`;
+                      })
+                      .join("")}
                     ${m.contextWindow ? `<span class="pill">${Math.round(m.contextWindow / 1000)}k ctx</span>` : ""}
                   </div>
-                </div>`
-              )
+                </div>`;
+              })
               .join("")}
           </div>`
         : `<div class="row-subtitle">No models loaded yet. Click <strong>Load models</strong> to probe this CLI.</div>`;
 
+    const activeModelForRuntime =
+      state.selection && state.selection.runtime === rt.id ? state.selection.model : "";
+    const activeLevelForRuntime =
+      state.selection && state.selection.runtime === rt.id ? state.selection.reasoningLevel : "";
+    const selectedModelObj =
+      models.find((m) => m.id === activeModelForRuntime) || models[0] || null;
     const modelOptions = models.length
-      ? models.map((m) => `<option value="${esc(m.id)}">${esc(m.name)} (${esc(m.id)})</option>`).join("")
+      ? models
+          .map(
+            (m) =>
+              `<option value="${esc(m.id)}" ${selectedModelObj && m.id === selectedModelObj.id ? "selected" : ""}>${esc(m.name)} (${esc(m.id)})</option>`
+          )
+          .join("")
       : `<option value="">Auto-detect default model</option>`;
+    const reasoningOptions =
+      selectedModelObj && (selectedModelObj.nativeReasoningLevels || []).length
+        ? selectedModelObj.nativeReasoningLevels
+            .map(
+              (lvl) =>
+                `<option value="${esc(lvl)}" ${lvl === activeLevelForRuntime ? "selected" : ""}>${esc(lvl)}</option>`
+            )
+            .join("")
+        : `<option value="">Default</option>`;
 
     detailView.innerHTML = `
       <button id="back-btn" class="back-btn" type="button">
@@ -393,10 +432,14 @@
             <select id="test-model-select">${modelOptions}</select>
           </label>
           <label class="field">
-            <span>Prompt</span>
-            <input id="test-prompt-input" value="Call get_host_status and summarize in one short sentence." />
+            <span>Reasoning</span>
+            <select id="test-reasoning-select">${reasoningOptions}</select>
           </label>
         </div>
+        <label class="field">
+          <span>Prompt</span>
+          <input id="test-prompt-input" value="Call get_host_status and summarize in one short sentence." />
+        </label>
         <div style="display:flex; gap:8px; margin-top:4px;">
           <button id="run-test-btn" class="btn btn-primary btn-sm" type="button" ${!canToggle ? "disabled" : ""}>Run test</button>
           <button id="stop-test-btn" class="btn btn-secondary btn-sm hidden" type="button">Stop</button>
@@ -483,6 +526,45 @@
     document.getElementById("load-models-btn")?.addEventListener("click", () => loadModels(rt.id, models.length > 0));
     document.getElementById("run-test-btn")?.addEventListener("click", () => runLiveTest(rt.id));
     document.getElementById("stop-test-btn")?.addEventListener("click", stopActiveTest);
+
+    detailView.querySelectorAll(".model-item[data-select-model]").forEach((row) => {
+      row.addEventListener("click", (e) => {
+        if (e.target.closest("button[data-select-level]")) return;
+        selectModel(rt.id, row.dataset.selectModel, row.dataset.defaultLevel || "");
+      });
+    });
+
+    detailView.querySelectorAll("button[data-select-level]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        selectModel(rt.id, btn.dataset.selectModel, btn.dataset.selectLevel || "");
+      });
+    });
+
+    document.getElementById("test-model-select")?.addEventListener("change", (e) => {
+      const m = models.find((item) => item.id === e.target.value);
+      const rSel = document.getElementById("test-reasoning-select");
+      if (!rSel) return;
+      const lvls = m?.nativeReasoningLevels || [];
+      rSel.innerHTML = lvls.length
+        ? lvls.map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join("")
+        : `<option value="">Default</option>`;
+    });
+  }
+
+  async function selectModel(runtime, model, reasoningLevel) {
+    try {
+      const data = await apiJSON("/api/selection", {
+        method: "PUT",
+        body: JSON.stringify({ runtime, model, reasoningLevel }),
+      });
+      state.selection = data.selection;
+      pickerEl?.refreshSelection?.();
+      showToast(`Selected ${model}${reasoningLevel ? ` (${reasoningLevel})` : ""}`);
+      renderDetail();
+    } catch (err) {
+      showToast(err.message);
+    }
   }
 
   async function runInstallOrUpdate(id, action) {
@@ -579,6 +661,8 @@
     try {
       const data = await apiJSON(`/api/runtimes?recheck=${recheck ? "true" : "false"}`);
       state.runtimes = data.runtimes || [];
+      state.selection = data.selection || null;
+      pickerEl?.refreshSelection?.();
       if (state.selectedId) {
         renderDetail();
       } else {
@@ -625,6 +709,7 @@
   async function runLiveTest(id) {
     stopActiveTest();
     const model = document.getElementById("test-model-select")?.value || "";
+    const reasoningLevel = document.getElementById("test-reasoning-select")?.value || "";
     const prompt = document.getElementById("test-prompt-input")?.value || "";
     const consoleEl = document.getElementById("test-console");
     const metaEl = document.getElementById("test-meta");
@@ -645,7 +730,7 @@
       const res = await fetch(`/api/runtimes/${encodeURIComponent(id)}/test`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, prompt }),
+        body: JSON.stringify({ model, reasoningLevel, prompt }),
         signal: controller.signal,
       });
       if (!res.ok || !res.body) {

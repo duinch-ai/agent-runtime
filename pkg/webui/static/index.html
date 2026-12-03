@@ -29,6 +29,10 @@
           </button>
         </header>
 
+        <div id="picker-mount" class="picker-bar">
+          <agent-model-picker base-url=""></agent-model-picker>
+        </div>
+
         <div id="runtime-card" class="card" role="list">
           <div class="loading-row">Checking installed coding agents…</div>
         </div>
@@ -88,6 +92,7 @@
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+    <script src="/sdk/model-picker.js" defer></script>
     <script src="/app.js" defer></script>
   </body>
 </html>

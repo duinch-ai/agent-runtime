@@ -126,4 +126,42 @@ func TestWebUIServesEmbeddedAssetsAndAPI(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("expected 200 deleting custom ACP agent, got %d", resp.StatusCode)
 	}
+
+	// 7. Saves and reads active model selection (runtime + model + reasoningLevel)
+	req, _ = http.NewRequest(http.MethodPut, ts.URL+"/api/selection",
+		bytes.NewBufferString(`{"runtime":"antigravity-cli","model":"gemini-4-neon","reasoningLevel":"high"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("expected 200 saving selection, got %d", resp.StatusCode)
+	}
+
+	resp, err = http.Get(ts.URL + "/api/selection")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selPayload struct {
+		Selection *webui.ModelSelection `json:"selection"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&selPayload)
+	_ = resp.Body.Close()
+	if selPayload.Selection == nil || selPayload.Selection.Model != "gemini-4-neon" || selPayload.Selection.ReasoningLevel != "high" {
+		t.Fatalf("unexpected selection: %+v", selPayload.Selection)
+	}
+
+	// 8. Serves embeddable /sdk/model-picker.js Web Component with CORS header
+	resp, err = http.Get(ts.URL + "/sdk/model-picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	_, _ = buf.ReadFrom(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(buf.String(), "agent-model-picker") || resp.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("expected embedded /sdk/model-picker.js with CORS, got status=%d cors=%q", resp.StatusCode, resp.Header.Get("Access-Control-Allow-Origin"))
+	}
 }

@@ -547,6 +547,11 @@ body {
   cursor: pointer;
 }
 
+/* Active Model Picker Bar */
+.picker-bar {
+  margin-bottom: 14px;
+}
+
 /* Models list */
 .model-list {
   display: flex;
@@ -563,11 +568,26 @@ body {
   border-radius: 8px;
   background: #17171a;
   border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.model-item:hover {
+  background: #1f1f24;
+  border-color: var(--border-strong);
+}
+
+.model-item.selected {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.08);
 }
 
 .model-name {
   font-size: 13px;
   font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .model-id {
@@ -579,6 +599,23 @@ body {
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
+}
+
+.pill-btn {
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.pill-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.pill-btn.active {
+  background: var(--accent);
+  color: #ffffff;
 }
 
 /* Live Test Console */

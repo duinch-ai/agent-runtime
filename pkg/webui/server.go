@@ -24,11 +24,18 @@ import (
 	"agent-runtime-go/pkg/types"
 )
 
-//go:embed static/*
+//go:embed static
 var staticFiles embed.FS
+
+type ModelSelection struct {
+	Runtime        types.AgentRuntimeID `json:"runtime"`
+	Model          string               `json:"model"`
+	ReasoningLevel string               `json:"reasoningLevel,omitempty"`
+}
 
 type uiPrefs struct {
 	DefaultRuntime types.AgentRuntimeID `json:"defaultRuntime,omitempty"`
+	Selection      *ModelSelection      `json:"selection,omitempty"`
 }
 
 type RuntimeView struct {
@@ -64,7 +71,18 @@ func NewServer(svc *service.AgentRuntimeService) *Server {
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/sdk/") {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		s.mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) loadPrefs() {
@@ -93,11 +111,24 @@ func (s *Server) getDefaultRuntime() types.AgentRuntimeID {
 	return types.RuntimeAntigravity
 }
 
+func (s *Server) getSelection() *ModelSelection {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.prefs.Selection == nil {
+		return nil
+	}
+	cp := *s.prefs.Selection
+	return &cp
+}
+
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/runtimes", s.handleListRuntimes)
 	s.mux.HandleFunc("PATCH /api/runtimes/{id}", s.handleUpdateRuntime)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/default", s.handleSetDefault)
 	s.mux.HandleFunc("GET /api/runtimes/{id}/models", s.handleGetModels)
+	s.mux.HandleFunc("GET /api/models", s.handleGetAllModels)
+	s.mux.HandleFunc("GET /api/selection", s.handleGetSelection)
+	s.mux.HandleFunc("PUT /api/selection", s.handlePutSelection)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/test", s.handleTestRuntime)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/install", s.handleInstallRuntime)
 	s.mux.HandleFunc("POST /api/runtimes/acp", s.handleRegisterAcp)
@@ -144,7 +175,8 @@ func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
 		views = append(views, s.toView(st))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"runtimes": views,
+		"runtimes":  views,
+		"selection": s.getSelection(),
 		"host": map[string]string{
 			"appName": s.svc.Host.AppName,
 			"os":      runtime.GOOS,
@@ -200,7 +232,54 @@ func (s *Server) handleGetModels(w http.ResponseWriter, r *http.Request) {
 	if models == nil {
 		models = []types.AgentModel{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": models})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models":    models,
+		"selection": s.getSelection(),
+	})
+}
+
+func (s *Server) handleGetAllModels(w http.ResponseWriter, r *http.Request) {
+	recheck := r.URL.Query().Get("recheck") == "true"
+	models, err := s.svc.GetModels(r.Context(), "", recheck)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if models == nil {
+		models = []types.AgentModel{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models":    models,
+		"selection": s.getSelection(),
+	})
+}
+
+func (s *Server) handleGetSelection(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"selection": s.getSelection()})
+}
+
+func (s *Server) handlePutSelection(w http.ResponseWriter, r *http.Request) {
+	var sel ModelSelection
+	if err := json.NewDecoder(r.Body).Decode(&sel); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if !types.IsAgentRuntimeID(sel.Runtime) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	sel.Model = strings.TrimSpace(sel.Model)
+	sel.ReasoningLevel = strings.TrimSpace(sel.ReasoningLevel)
+	if sel.Model == "" {
+		writeError(w, http.StatusBadRequest, "model is required")
+		return
+	}
+	s.mu.Lock()
+	s.prefs.Selection = &sel
+	s.prefs.DefaultRuntime = sel.Runtime
+	s.savePrefsLocked()
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"selection": sel})
 }
 
 func (s *Server) handleRegisterAcp(w http.ResponseWriter, r *http.Request) {
