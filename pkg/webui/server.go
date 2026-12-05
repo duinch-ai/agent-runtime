@@ -1434,13 +1434,21 @@ func selectReleaseAsset(rel ghReleaseInfo, appID string) (ghReleaseAsset, bool) 
 		switch runtime.GOOS {
 		case "darwin":
 			wantNames = []string{
+				fmt.Sprintf("Agent-Runtime-%s-macos-%s.dmg", ver, runtime.GOARCH),
+				fmt.Sprintf("Agent-Runtime-%s-macos-universal.dmg", ver),
 				fmt.Sprintf("Agent-Runtime-Manager-%s-macos-%s.dmg", ver, runtime.GOARCH),
 				fmt.Sprintf("Agent-Runtime-Manager-%s-macos-universal.dmg", ver),
 			}
 		case "windows":
-			wantNames = []string{fmt.Sprintf("Agent-Runtime-Tray-%s-windows-%s.exe", ver, runtime.GOARCH)}
+			wantNames = []string{
+				fmt.Sprintf("Agent-Runtime-%s-windows-%s.exe", ver, runtime.GOARCH),
+				fmt.Sprintf("Agent-Runtime-Tray-%s-windows-%s.exe", ver, runtime.GOARCH),
+			}
 		default:
-			wantNames = []string{fmt.Sprintf("Agent-Runtime-Tray-%s-%s-%s.tar.gz", ver, runtime.GOOS, runtime.GOARCH)}
+			wantNames = []string{
+				fmt.Sprintf("Agent-Runtime-%s-%s-%s.tar.gz", ver, runtime.GOOS, runtime.GOARCH),
+				fmt.Sprintf("Agent-Runtime-Tray-%s-%s-%s.tar.gz", ver, runtime.GOOS, runtime.GOARCH),
+			}
 		}
 	} else {
 		if runtime.GOOS == "windows" {

@@ -145,7 +145,7 @@ EOF
 
   ln -s /Applications "${dmg_stage}/Applications"
 
-  local dmg_out="${REL_DIR}/Agent-Runtime-Manager-${VERSION}-macos-${arch_label}.dmg"
+  local dmg_out="${REL_DIR}/Agent-Runtime-${VERSION}-macos-${arch_label}.dmg"
   echo "  -> Creating ${dmg_out}"
   hdiutil create \
     -volname "${APP_NAME} ${VERSION}" \
@@ -179,22 +179,17 @@ if [[ "$(uname -s)" == "Darwin" ]] && command -v hdiutil >/dev/null 2>&1; then
 else
   echo "==> Skipping .dmg packaging (requires macOS hdiutil); creating macOS .tar.gz archives instead..."
   for arch in arm64 amd64; do
-    tar -czf "${REL_DIR}/Agent-Runtime-Tray-${VERSION}-darwin-${arch}.tar.gz" \
+    tar -czf "${REL_DIR}/Agent-Runtime-${VERSION}-darwin-${arch}.tar.gz" \
       -C "${BIN_DIR}" \
       "agent-runtime-tray-darwin-${arch}" \
       "agent-runtime-sdk-darwin-${arch}"
   done
 fi
 
-echo "==> Packaging Windows System Tray .exe & .zip..."
+echo "==> Packaging Windows desktop .exe..."
 for arch in amd64 arm64; do
   cp "${BIN_DIR}/agent-runtime-tray-windows-${arch}.exe" \
-    "${REL_DIR}/Agent-Runtime-Tray-${VERSION}-windows-${arch}.exe"
-  win_stage="${STAGE_DIR}/win-${arch}"
-  mkdir -p "${win_stage}"
-  cp "${BIN_DIR}/agent-runtime-tray-windows-${arch}.exe" "${win_stage}/AgentRuntimeTray.exe"
-  cp "${BIN_DIR}/agent-runtime-sdk-windows-${arch}.exe" "${win_stage}/agent-runtime-sdk.exe"
-  (cd "${win_stage}" && zip -q -r "${REL_DIR}/Agent-Runtime-Tray-${VERSION}-windows-${arch}.zip" .)
+    "${REL_DIR}/Agent-Runtime-${VERSION}-windows-${arch}.exe"
 done
 
 echo "==> Packaging Linux System Tray .tar.gz..."
@@ -212,7 +207,7 @@ Exec=agent-runtime-tray
 Terminal=false
 Categories=Development;Utility;
 EOF
-  tar -czf "${REL_DIR}/Agent-Runtime-Tray-${VERSION}-linux-${arch}.tar.gz" -C "${lin_stage}" .
+  tar -czf "${REL_DIR}/Agent-Runtime-${VERSION}-linux-${arch}.tar.gz" -C "${lin_stage}" .
 done
 
 echo "==> Generating SHA-256 checksums..."

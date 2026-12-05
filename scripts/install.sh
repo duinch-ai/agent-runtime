@@ -19,7 +19,7 @@ mkdir -p "$INSTALL_DIR"
 if [[ "$MODE" == "tray" ]]; then
   BIN_NAME="agent-runtime-tray"
   if [[ "$OS" == "linux" ]]; then
-    URL="https://github.com/${REPO}/releases/download/v${VERSION}/Agent-Runtime-Tray-${VERSION}-linux-${ARCH}.tar.gz"
+    URL="https://github.com/${REPO}/releases/download/v${VERSION}/Agent-Runtime-${VERSION}-linux-${ARCH}.tar.gz"
     curl -fsSL "$URL" | tar -xz -C "$INSTALL_DIR"
     chmod +x "${INSTALL_DIR}/agent-runtime-tray"
   else
