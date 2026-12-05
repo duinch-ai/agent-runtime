@@ -64,7 +64,7 @@ func main() {
 
 	svc := core.New(core.HostConfig{
 		AppID:         "agent-runtime-ui",
-		AppName:       "Agent Runtime Manager",
+		AppName:       "Agent Runtime",
 		AppVersion:    Version,
 		DataDirectory: *dataDir,
 	})
@@ -121,7 +121,7 @@ func main() {
 		_ = svc.Close(shutdownCtx)
 	}()
 
-	fmt.Printf("Agent Runtime Manager %s listening on %s\n", Version, localDisplayURL)
+	fmt.Printf("Agent Runtime %s listening on %s\n", Version, localDisplayURL)
 	if activeTunnel != nil {
 		remoteURL := activeTunnel.URL()
 		if authToken != "" {

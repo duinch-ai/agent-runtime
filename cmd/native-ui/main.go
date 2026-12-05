@@ -36,7 +36,7 @@ func main() {
 
 	svc := core.New(core.HostConfig{
 		AppID:         "agent-runtime-native-ui",
-		AppName:       "Agent Runtime Manager",
+		AppName:       "Agent Runtime",
 		AppVersion:    Version,
 		DataDirectory: *dataDir,
 	})
@@ -47,11 +47,11 @@ func main() {
 
 	a := app.NewWithID("app.duinch.agent-runtime-manager")
 	a.Settings().SetTheme(theme.DarkTheme())
-	w := a.NewWindow("Agent Runtime Manager")
+	w := a.NewWindow("Agent Runtime")
 	w.Resize(fyne.NewSize(860, 680))
 
 	if desk, ok := a.(desktop.App); ok {
-		menu := fyne.NewMenu("Agent Runtime Manager",
+		menu := fyne.NewMenu("Agent Runtime",
 			fyne.NewMenuItem("Open", func() {
 				w.Show()
 				w.RequestFocus()

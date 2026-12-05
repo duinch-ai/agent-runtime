@@ -226,6 +226,7 @@
     profilesByRuntime: new Map(),
     historyByRuntime: new Map(),
     loadingModels: new Set(),
+    limitsExpandedByRuntime: new Set(),
     showAddProfile: false,
     editingProfileId: null,
     openMenuProfileId: null,
@@ -397,15 +398,23 @@
     return Math.max(0, Math.min(100, Math.round(l.usedPercent || 0)));
   }
 
-  function renderLimits(limits, { showReset = false } = {}) {
+  function renderLimits(limits, { showReset = false, runtimeId = null } = {}) {
     if (!limits || !limits.length) return "";
+    const expanded = Boolean(runtimeId && state.limitsExpandedByRuntime.has(runtimeId));
+    const visible = expanded ? limits : limits.slice(0, 2);
+    const toggleBtn =
+      limits.length > 2 && runtimeId
+        ? `<button type="button" class="limits-toggle-btn ${expanded ? "expanded" : ""}" data-toggle-limits="${esc(runtimeId)}" aria-expanded="${expanded}" aria-label="${expanded ? "Show fewer limits" : `Show ${limits.length - 2} more limits`}" title="${expanded ? "Show less" : `Show ${limits.length - 2} more`}">
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>`
+        : "";
     return `<div class="limits-stack">
-      ${limits
-        .slice(0, 2)
+      ${visible
         .map((l) => {
           const pct = limitPct(l);
-          const label = l.label || l.id || "Limit";
+          const label = (l.label || l.id || "Limit").replace(/^3P\b/i, "Claude");
           const reset = formatResetTime(l.resetsAt);
+          const unavailable = pct === 0 && (!l.resetsAt || l.resetsAt <= 0);
           const resetHtml =
             showReset && reset.short
               ? `<span class="limit-reset" title="${esc(reset.full)}">· ${esc(reset.short)}</span>`
@@ -413,11 +422,12 @@
           return `<div class="limit-item ${showReset ? "with-reset" : ""}" ${reset.full ? `title="${esc(reset.full)}"` : ""}>
             <span>${esc(label)}</span>
             <div class="limit-bar"><div class="limit-fill ${fanToneClass(pct)}" style="width:${pct}%"></div></div>
-            <span class="limit-pct">${pct}%</span>
+            <span class="limit-pct">${unavailable ? "--" : `${pct}%`}</span>
             ${resetHtml}
           </div>`;
         })
         .join("")}
+      ${toggleBtn}
     </div>`;
   }
 
@@ -863,7 +873,7 @@
           <div class="kv-value">${rt.installed ? `<span class="pill pill-success">${esc(t("installed"))}</span>` : `<span class="pill pill-danger">${esc(t("notInstalled"))}</span>`}</div>
           <div class="kv-label">${esc(t("account"))}</div>
           <div class="kv-value">${renderAuthValue(rt.auth)}</div>
-          ${(rt.limits || []).length ? `<div class="kv-label">${esc(t("usage"))}</div><div class="kv-value">${renderLimits(rt.limits, { showReset: true })}</div>` : ""}
+          ${(rt.limits || []).length ? `<div class="kv-label">${esc(t("usage"))}</div><div class="kv-value">${renderLimits(rt.limits, { showReset: true, runtimeId: rt.id })}</div>` : ""}
         </div>
         <details class="advanced-details">
           <summary class="advanced-summary">
@@ -1209,7 +1219,7 @@
       const sysLimits = (profState?.systemLimits && profState.systemLimits.length)
         ? profState.systemLimits
         : (isSysActive && rt.limits?.length ? rt.limits : []);
-      const sysLimitsHtml = sysLimits.length ? `<div class="profile-limits">${renderLimits(sysLimits, { showReset: true })}</div>` : "";
+      const sysLimitsHtml = sysLimits.length ? `<div class="profile-limits">${renderLimits(sysLimits, { showReset: true, runtimeId: `${rt.id}:default` })}</div>` : "";
       const sysBadges = `${!sysSignedIn ? `<span class="pill pill-warn">Signed out</span>` : ""}`;
       const isEditingSys = state.editingProfileId === "default";
       const isMenuOpen = state.openMenuProfileId === "default";
@@ -1250,7 +1260,7 @@
       if (p.billing && p.billing !== "unknown") metaParts.push(p.billing);
       if (p.lastUsedAt) metaParts.push(`${t("lastActive")} ${formatTime(p.lastUsedAt)}`);
       const profLimits = (p.limits && p.limits.length) ? p.limits : (isActive && rt.limits?.length ? rt.limits : []);
-      const limitsHtml = profLimits.length ? `<div class="profile-limits">${renderLimits(profLimits, { showReset: true })}</div>` : "";
+      const limitsHtml = profLimits.length ? `<div class="profile-limits">${renderLimits(profLimits, { showReset: true, runtimeId: `${rt.id}:${p.id}` })}</div>` : "";
       const isEditing = state.editingProfileId === p.id;
       const isMenuOpen = state.openMenuProfileId === p.id;
       const isLoggingIn = state.loginProfileId === p.id;
@@ -1624,6 +1634,15 @@
         const profileId = btn.dataset.toggleMenu;
         state.openMenuProfileId = state.openMenuProfileId === profileId ? null : profileId;
         renderDetail();
+        if (state.openMenuProfileId) {
+          const menuEl = detailView.querySelector(".profile-item.menu-open .account-menu");
+          if (menuEl) {
+            const rect = menuEl.getBoundingClientRect();
+            if (rect.bottom > window.innerHeight - 12) {
+              menuEl.classList.add("flip-up");
+            }
+          }
+        }
       });
     });
 
@@ -2639,7 +2658,7 @@
     const credLbl = document.getElementById("about-credits-label");
     const credText = document.getElementById("about-credits-text");
     const closeBtn = document.getElementById("about-close-btn");
-    if (titleEl) titleEl.textContent = isVi ? "Giới thiệu Agent Runtime Manager" : "About Agent Runtime Manager";
+    if (titleEl) titleEl.textContent = isVi ? "Giới thiệu Agent Runtime" : "About Agent Runtime";
     if (verLbl) verLbl.textContent = isVi ? "Phiên bản" : "Version";
     if (copyLbl) copyLbl.textContent = isVi ? "Bản quyền" : "Copyright";
     if (repoLbl) repoLbl.textContent = isVi ? "Mã nguồn" : "Repository";
@@ -2720,6 +2739,20 @@
 
   applyStaticI18n();
   refreshBtn.addEventListener("click", () => loadRuntimes(true));
+
+  detailView.addEventListener("click", (e) => {
+    const toggleBtn = e.target.closest("[data-toggle-limits]");
+    if (!toggleBtn) return;
+    e.stopPropagation();
+    const id = toggleBtn.getAttribute("data-toggle-limits");
+    if (!id) return;
+    if (state.limitsExpandedByRuntime.has(id)) {
+      state.limitsExpandedByRuntime.delete(id);
+    } else {
+      state.limitsExpandedByRuntime.add(id);
+    }
+    renderDetail();
+  });
 
   window.addEventListener("hashchange", () => {
     const nav = readNavHash();

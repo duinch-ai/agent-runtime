@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,8 +30,41 @@ import (
 // Version is overridden at build time via -ldflags "-X main.Version=...".
 var Version = "0.1.0"
 
+const (
+	appDisplayName    = "Agent Runtime"
+	maxTrayAgentSlots = 12
+)
+
+type trayLimit struct {
+	ID          string  `json:"id"`
+	Label       string  `json:"label"`
+	UsedPercent float64 `json:"usedPercent"`
+	ResetsAt    int64   `json:"resetsAt"`
+}
+
+type trayProfile struct {
+	ID         string      `json:"id"`
+	AuthStatus string      `json:"authStatus"`
+	Active     bool        `json:"active"`
+	Limits     []trayLimit `json:"limits"`
+}
+
+type trayRuntime struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
+	Auth      struct {
+		Status string `json:"status"`
+	} `json:"auth"`
+	Limits   []trayLimit   `json:"limits"`
+	Profiles []trayProfile `json:"profiles"`
+}
+
 func main() {
 	home, _ := os.UserHomeDir()
+	if home != "" {
+		_ = os.Chdir(home)
+	}
 	defaultData := filepath.Join(home, ".agent-runtime-go")
 
 	addr := flag.String("addr", "127.0.0.1:4317", "HTTP listen address")
@@ -37,6 +73,7 @@ func main() {
 	startTunnel := flag.Bool("tunnel", false, "Start a Cloudflare Quick Tunnel on launch")
 	windowMode := flag.Bool("window", false, "Internal: launch native WebView window for --url")
 	windowURL := flag.String("url", "", "Internal: URL to display in native WebView window")
+	windowDock := flag.Bool("dock", false, "Internal: show native window in macOS Dock")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
@@ -45,12 +82,15 @@ func main() {
 		return
 	}
 	if *windowMode && *windowURL != "" {
-		runNativeWindow("Agent Runtime Manager", *windowURL)
+		setDockIconVisible(*windowDock)
+		runNativeWindow(appDisplayName, *windowURL)
 		return
 	}
 
 	urlFile := filepath.Join(*dataDir, "tray-local-url")
 	winPIDFile := filepath.Join(*dataDir, "tray-window.pid")
+	prefsFile := filepath.Join(*dataDir, "tray-prefs.json")
+	legacyPrefsFile := filepath.Join(*dataDir, "tray-visible-agents.json")
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -64,7 +104,9 @@ func main() {
 				targetURL = saved
 			}
 		}
-		runNativeWindow("Agent Runtime Manager", targetURL)
+		p := loadTrayPrefs(prefsFile, legacyPrefsFile)
+		setDockIconVisible(p.ShowInDock)
+		runNativeWindow(appDisplayName, targetURL)
 		return
 	}
 
@@ -75,7 +117,7 @@ func main() {
 
 	svc := core.New(core.HostConfig{
 		AppID:         "agent-runtime-tray",
-		AppName:       "Agent Runtime Manager",
+		AppName:       appDisplayName,
 		AppVersion:    Version,
 		DataDirectory: *dataDir,
 	})
@@ -100,37 +142,67 @@ func main() {
 	_ = os.WriteFile(urlFile, []byte(localURL), 0o600)
 
 	var (
-		tunMu      sync.Mutex
-		activeTun  *tunnel.Tunnel
-		remoteURL  string
-		winMu      sync.Mutex
-		winCmd     *exec.Cmd
-		rootCtx    context.Context
-		rootCancel context.CancelFunc
+		tunMu        sync.Mutex
+		activeTun    *tunnel.Tunnel
+		winMu        sync.Mutex
+		winCmd       *exec.Cmd
+		winTargetURL string
+		rootCtx      context.Context
+		rootCancel   context.CancelFunc
 	)
 	rootCtx, rootCancel = context.WithCancel(context.Background())
 
-	openNativeWindow := func() {
+	closeNativeWindow := func() {
+		winMu.Lock()
+		cmd := winCmd
+		winCmd = nil
+		winTargetURL = ""
+		winMu.Unlock()
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = os.Remove(winPIDFile)
+	}
+
+	openNativeWindowAt := func(runtimeID string) {
+		targetURL := localURL
+		if runtimeID != "" {
+			targetURL = localURL + "#" + url.PathEscape(runtimeID)
+		}
+
 		winMu.Lock()
 		if winCmd != nil && winCmd.Process != nil {
-			pid := winCmd.Process.Pid
+			if winTargetURL == targetURL {
+				pid := winCmd.Process.Pid
+				winMu.Unlock()
+				focusPID(pid)
+				return
+			}
+			oldCmd := winCmd
+			winCmd = nil
+			winTargetURL = ""
 			winMu.Unlock()
-			focusPID(pid)
-			return
+			if oldCmd.Process != nil {
+				_ = oldCmd.Process.Kill()
+			}
+			_ = os.Remove(winPIDFile)
+			winMu.Lock()
 		}
+
 		exe, err := os.Executable()
 		if err != nil {
 			winMu.Unlock()
-			_ = launchBrowser(localURL)
+			_ = launchBrowser(targetURL)
 			return
 		}
-		cmd := exec.Command(exe, "--window", "--url", localURL)
+		cmd := exec.Command(exe, "--window", "--url", targetURL, fmt.Sprintf("--dock=%t", loadTrayPrefs(prefsFile, legacyPrefsFile).ShowInDock))
 		if err := cmd.Start(); err != nil {
 			winMu.Unlock()
-			_ = launchBrowser(localURL)
+			_ = launchBrowser(targetURL)
 			return
 		}
 		winCmd = cmd
+		winTargetURL = targetURL
 		_ = os.WriteFile(winPIDFile, []byte(fmt.Sprintf("%d", cmd.Process.Pid)), 0o600)
 		winMu.Unlock()
 
@@ -140,38 +212,152 @@ func main() {
 			winMu.Lock()
 			if winCmd == cmd {
 				winCmd = nil
+				winTargetURL = ""
 			}
 			winMu.Unlock()
 		}()
 	}
 
-	closeNativeWindow := func() {
-		winMu.Lock()
-		cmd := winCmd
-		winCmd = nil
-		winMu.Unlock()
-		if cmd != nil && cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-	}
-
 	onReady := func() {
+		setDockIconVisible(false)
+		setStatusFanClickHandler(openNativeWindowAt)
 		if runtime.GOOS == "darwin" {
 			systray.SetTemplateIcon(trayIcon, trayIcon)
 		} else {
 			systray.SetIcon(trayIcon)
 		}
-		systray.SetTooltip("Agent Runtime Manager")
+		systray.SetTooltip(appDisplayName)
 
-		mOpenWindow := systray.AddMenuItem("Open", "Open Agent Runtime Manager window")
-		mOpenBrowser := systray.AddMenuItem("Open in Browser", "Open Web UI in your default browser")
-		mCopyLocal := systray.AddMenuItem("Copy Local URL", "Copy local Web UI URL to clipboard")
+		mShowAgents := systray.AddMenuItem("Show Agents", "")
+		mShowAgents.Hide()
+		toggleSlots := make([]*systray.MenuItem, maxTrayAgentSlots)
+		for i := range toggleSlots {
+			sub := mShowAgents.AddSubMenuItemCheckbox("", "", true)
+			sub.Hide()
+			toggleSlots[i] = sub
+		}
+
+		mDisplayStyle := systray.AddMenuItem("Display Style", "")
+		mStyleStatusBar := mDisplayStyle.AddSubMenuItemCheckbox("Usage Fan", "", true)
+		mStyleMenuOnly := mDisplayStyle.AddSubMenuItemCheckbox("App Icon", "", false)
+		mDisplayStyle.AddSeparator()
+		mAutoHide := mDisplayStyle.AddSubMenuItemCheckbox("Auto-hide Exhausted", "", true)
+		mShowInDock := mDisplayStyle.AddSubMenuItemCheckbox("Show in Dock", "", false)
+		if runtime.GOOS != "darwin" {
+			mShowInDock.Hide()
+		}
+
 		systray.AddSeparator()
-		mTunnelToggle := systray.AddMenuItem("Start Remote Tunnel", "Expose Web UI over HTTPS via cloudflared")
-		mCopyRemote := systray.AddMenuItem("Copy Remote URL", "Copy public tunnel URL to clipboard")
-		mCopyRemote.Disable()
-		systray.AddSeparator()
-		mQuit := systray.AddMenuItem("Quit", "Stop server and quit")
+		mOpenWindow := systray.AddMenuItem("Open App", "")
+		mQuit := systray.AddMenuItem("Quit", "")
+
+		var (
+			trayMu          sync.Mutex
+			activeRuntimes  []trayRuntime
+			prefs           = loadTrayPrefs(prefsFile, legacyPrefsFile)
+			toggleRuntimeID = make([]string, maxTrayAgentSlots)
+		)
+
+		renderTrayAgents := func() {
+			trayMu.Lock()
+			defer trayMu.Unlock()
+
+			if prefs.StatusBarMode {
+				mStyleStatusBar.Check()
+				mStyleMenuOnly.Uncheck()
+			} else {
+				mStyleStatusBar.Uncheck()
+				mStyleMenuOnly.Check()
+			}
+			if prefs.ShowInDock {
+				mShowInDock.Check()
+			} else {
+				mShowInDock.Uncheck()
+			}
+			if prefs.AutoHideExhausted {
+				mAutoHide.Check()
+			} else {
+				mAutoHide.Uncheck()
+			}
+
+			toggleCount := 0
+			tooltipLines := []string{appDisplayName}
+			shownRuntimes := make([]trayRuntime, 0, maxTrayAgentSlots)
+
+			for _, rt := range activeRuntimes {
+				visible, exists := prefs.Visible[rt.ID]
+				if !exists {
+					visible = true
+				}
+				summary := formatAgentTrayLine(rt)
+
+				if toggleCount < maxTrayAgentSlots {
+					sub := toggleSlots[toggleCount]
+					toggleRuntimeID[toggleCount] = rt.ID
+					sub.SetTitle(summary)
+					if visible {
+						sub.Check()
+					} else {
+						sub.Uncheck()
+					}
+					sub.Show()
+					toggleCount++
+				}
+
+				if visible {
+					tooltipLines = append(tooltipLines, summary)
+					shownRuntimes = append(shownRuntimes, rt)
+				}
+			}
+
+			for i := toggleCount; i < maxTrayAgentSlots; i++ {
+				toggleRuntimeID[i] = ""
+				toggleSlots[i].Hide()
+			}
+
+			if toggleCount > 0 {
+				mShowAgents.Show()
+			} else {
+				mShowAgents.Hide()
+			}
+			systray.SetTitle("")
+			if runtime.GOOS == "darwin" {
+				systray.SetTemplateIcon(trayIcon, trayIcon)
+				if prefs.StatusBarMode && len(shownRuntimes) > 0 {
+					now := time.Now().Unix()
+					specs := make([]statusFanSpec, 0, len(shownRuntimes))
+					for _, rt := range shownRuntimes {
+						if prefs.AutoHideExhausted && shouldAutoHideOnBar(rt, now, &prefs, prefsFile) {
+							continue
+						}
+						specs = append(specs, statusFanSpec{
+							ID:      rt.ID,
+							Tooltip: formatAgentFanTooltip(rt, now),
+							PNG:     renderSingleAgentFanPNG(rt),
+						})
+					}
+					syncStatusBarFans(specs)
+				} else {
+					syncStatusBarFans(nil)
+				}
+			} else if prefs.StatusBarMode && len(shownRuntimes) > 0 && runtime.GOOS != "windows" {
+				systray.SetIcon(renderUsageFanPNG(shownRuntimes))
+			} else {
+				systray.SetIcon(trayIcon)
+			}
+			systray.SetTooltip(strings.Join(tooltipLines, "\n"))
+		}
+
+		refreshTrayAgents := func() {
+			runtimes, err := fetchActiveTrayRuntimes(rootCtx, actualURL, authToken)
+			if err != nil {
+				return
+			}
+			trayMu.Lock()
+			activeRuntimes = runtimes
+			trayMu.Unlock()
+			renderTrayAgents()
+		}
 
 		startTun := func() {
 			tunMu.Lock()
@@ -181,71 +367,120 @@ func main() {
 			}
 			tunMu.Unlock()
 
-			mTunnelToggle.Disable()
-			mTunnelToggle.SetTitle("Starting Tunnel…")
 			tun, err := tunnel.Start(rootCtx, actualURL)
-			mTunnelToggle.Enable()
 			if err != nil {
-				mTunnelToggle.SetTitle("Start Remote Tunnel")
 				log.Printf("tunnel start error: %v", err)
 				return
 			}
 
-			rURL := tun.URL() + "/?token=" + authToken
 			tunMu.Lock()
 			activeTun = tun
-			remoteURL = rURL
 			tunMu.Unlock()
-
-			mTunnelToggle.SetTitle("Stop Remote Tunnel")
-			mCopyRemote.SetTitle("Copy Remote URL")
-			mCopyRemote.Enable()
-			_ = copyClipboard(rURL)
 		}
 
 		stopTun := func() {
 			tunMu.Lock()
 			tun := activeTun
 			activeTun = nil
-			remoteURL = ""
 			tunMu.Unlock()
 			if tun != nil {
 				tun.Stop()
 			}
-			mTunnelToggle.SetTitle("Start Remote Tunnel")
-			mCopyRemote.Disable()
 		}
 
 		if *startTunnel {
 			go startTun()
 		}
-		openNativeWindow()
+		openNativeWindowAt("")
+
+		go func() {
+			refreshTrayAgents()
+			ticker := time.NewTicker(60 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-rootCtx.Done():
+					return
+				case <-ticker.C:
+					refreshTrayAgents()
+				}
+			}
+		}()
+
+		for i := 0; i < maxTrayAgentSlots; i++ {
+			idx := i
+			go func() {
+				for {
+					select {
+					case <-rootCtx.Done():
+						return
+					case _, ok := <-toggleSlots[idx].ClickedCh:
+						if !ok {
+							return
+						}
+						trayMu.Lock()
+						rtID := toggleRuntimeID[idx]
+						if rtID != "" {
+							cur, exists := prefs.Visible[rtID]
+							if !exists {
+								cur = true
+							}
+							prefs.Visible[rtID] = !cur
+							saveTrayPrefs(prefsFile, prefs)
+						}
+						trayMu.Unlock()
+						if rtID != "" {
+							renderTrayAgents()
+						}
+					}
+				}
+			}()
+		}
 
 		go func() {
 			for {
 				select {
+				case <-mStyleStatusBar.ClickedCh:
+					trayMu.Lock()
+					prefs.StatusBarMode = true
+					saveTrayPrefs(prefsFile, prefs)
+					trayMu.Unlock()
+					renderTrayAgents()
+				case <-mStyleMenuOnly.ClickedCh:
+					trayMu.Lock()
+					prefs.StatusBarMode = false
+					saveTrayPrefs(prefsFile, prefs)
+					trayMu.Unlock()
+					renderTrayAgents()
+				case <-mAutoHide.ClickedCh:
+					trayMu.Lock()
+					prefs.AutoHideExhausted = !prefs.AutoHideExhausted
+					saveTrayPrefs(prefsFile, prefs)
+					trayMu.Unlock()
+					renderTrayAgents()
+				case <-mShowInDock.ClickedCh:
+					trayMu.Lock()
+					prefs.ShowInDock = !prefs.ShowInDock
+					saveTrayPrefs(prefsFile, prefs)
+					trayMu.Unlock()
+					renderTrayAgents()
+					winMu.Lock()
+					curURL := winTargetURL
+					hasWin := winCmd != nil && winCmd.Process != nil
+					winMu.Unlock()
+					if hasWin {
+						closeNativeWindow()
+						rtID := ""
+						if strings.Contains(curURL, "#") {
+							parts := strings.SplitN(curURL, "#", 2)
+							if decoded, err := url.PathUnescape(parts[1]); err == nil {
+								rtID = decoded
+							}
+						}
+						openNativeWindowAt(rtID)
+					}
 				case <-mOpenWindow.ClickedCh:
-					openNativeWindow()
-				case <-mOpenBrowser.ClickedCh:
-					_ = launchBrowser(localURL)
-				case <-mCopyLocal.ClickedCh:
-					_ = copyClipboard(localURL)
-				case <-mTunnelToggle.ClickedCh:
-					tunMu.Lock()
-					running := activeTun != nil
-					tunMu.Unlock()
-					if running {
-						stopTun()
-					} else {
-						go startTun()
-					}
-				case <-mCopyRemote.ClickedCh:
-					tunMu.Lock()
-					u := remoteURL
-					tunMu.Unlock()
-					if u != "" {
-						_ = copyClipboard(u)
-					}
+					openNativeWindowAt("")
 				case <-mQuit.ClickedCh:
 					closeNativeWindow()
 					stopTun()
@@ -257,6 +492,7 @@ func main() {
 	}
 
 	onExit := func() {
+		syncStatusBarFans(nil)
 		closeNativeWindow()
 		_ = os.Remove(winPIDFile)
 		_ = os.Remove(urlFile)
@@ -277,6 +513,245 @@ func main() {
 	systray.Run(onReady, onExit)
 }
 
+func fetchActiveTrayRuntimes(ctx context.Context, baseURL, authToken string) ([]trayRuntime, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	endpoint := baseURL + "/api/runtimes"
+	if authToken != "" {
+		endpoint += "?token=" + url.QueryEscape(authToken)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+
+	var payload struct {
+		Runtimes []trayRuntime `json:"runtimes"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, err
+	}
+
+	active := make([]trayRuntime, 0, len(payload.Runtimes))
+	for _, rt := range payload.Runtimes {
+		if rt.Installed && rt.Auth.Status == "signed-in" {
+			active = append(active, rt)
+		}
+	}
+	return active, nil
+}
+
+func formatAgentTrayLine(rt trayRuntime) string {
+	now := time.Now().Unix()
+	parts := make([]string, 0, 2)
+	for _, l := range rt.Limits {
+		if len(parts) >= 2 {
+			break
+		}
+		pct := int(math.Round(l.UsedPercent))
+		if l.ResetsAt > 0 && l.ResetsAt <= now {
+			pct = 0
+		}
+		if pct < 0 {
+			pct = 0
+		} else if pct > 100 {
+			pct = 100
+		}
+		label := strings.TrimSpace(l.Label)
+		if label == "" {
+			label = strings.TrimSpace(l.ID)
+		}
+		if label == "" {
+			parts = append(parts, fmt.Sprintf("%d%%", pct))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s %d%%", label, pct))
+		}
+	}
+	if len(parts) == 0 {
+		return rt.Name + " — Active"
+	}
+	return rt.Name + " — " + strings.Join(parts, " · ")
+}
+
+type trayPrefs struct {
+	Visible           map[string]bool  `json:"visible"`
+	StatusBarMode     bool             `json:"statusBarMode"`
+	ShowInDock        bool             `json:"showInDock"`
+	AutoHideExhausted bool             `json:"autoHideExhausted"`
+	ExhaustedSince    map[string]int64 `json:"exhaustedSince,omitempty"`
+}
+
+func formatAgentFanTooltip(rt trayRuntime, now int64) string {
+	lines := []string{rt.Name}
+	for _, l := range rt.Limits {
+		pct := int(math.Round(effectiveLimitPct(l)))
+		label := strings.TrimSpace(l.Label)
+		if label == "" {
+			label = strings.TrimSpace(l.ID)
+		}
+		if label == "" {
+			label = "Usage"
+		}
+		var line string
+		if l.ResetsAt <= 0 && pct == 0 {
+			line = fmt.Sprintf("%s: --", label)
+		} else {
+			line = fmt.Sprintf("%s: %d%%", label, pct)
+			if l.ResetsAt > now {
+				rem := time.Duration(l.ResetsAt-now) * time.Second
+				if rem >= 24*time.Hour {
+					line += fmt.Sprintf(" (resets in %dd %dh)", int(rem.Hours())/24, int(rem.Hours())%24)
+				} else if rem >= time.Hour {
+					line += fmt.Sprintf(" (resets in %dh %dm)", int(rem.Hours()), int(rem.Minutes())%60)
+				} else {
+					line += fmt.Sprintf(" (resets in %dm)", int(rem.Minutes()))
+				}
+			}
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 1 {
+		lines = append(lines, "Active")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// shouldAutoHideOnBar evaluates exhaustion and reset windows across ALL accounts (active + saved profiles)
+// of the agent: it hides the status bar fan immediately if all accounts are exhausted and the soonest
+// reset across all accounts is > 1 day away (or 1 hour after exhaustion), and restores it 10 minutes
+// before the soonest account reset.
+func shouldAutoHideOnBar(rt trayRuntime, now int64, prefs *trayPrefs, prefsPath string) bool {
+	const (
+		hideAfterSec  = 3600  // 1 hour after hitting 100%
+		oneDaySec     = 86400 // hide immediately if soonest reset across all accounts > 1 day away
+		showBeforeSec = 600   // 10 minutes before soonest reset
+	)
+	if prefs.ExhaustedSince == nil {
+		prefs.ExhaustedSince = make(map[string]int64)
+	}
+
+	inspectLimits := func(limits []trayLimit) (exhausted bool, soonestReset int64) {
+		for _, l := range limits {
+			if effectiveLimitPct(l) >= 100 {
+				exhausted = true
+				if l.ResetsAt > now && (soonestReset == 0 || l.ResetsAt < soonestReset) {
+					soonestReset = l.ResetsAt
+				}
+			}
+		}
+		return exhausted, soonestReset
+	}
+
+	// Collect limit sets across active account + all saved profiles that have known limits.
+	allExhausted := true
+	globalSoonestReset := int64(0)
+	checkedAny := false
+
+	if len(rt.Limits) > 0 {
+		checkedAny = true
+		ex, rst := inspectLimits(rt.Limits)
+		if !ex {
+			allExhausted = false
+		} else if rst > 0 && (globalSoonestReset == 0 || rst < globalSoonestReset) {
+			globalSoonestReset = rst
+		}
+	}
+
+	for _, p := range rt.Profiles {
+		if p.AuthStatus != "" && p.AuthStatus != "signed-in" {
+			continue
+		}
+		if len(p.Limits) == 0 {
+			continue
+		}
+		checkedAny = true
+		ex, rst := inspectLimits(p.Limits)
+		if !ex {
+			allExhausted = false
+			break
+		}
+		if rst > 0 && (globalSoonestReset == 0 || rst < globalSoonestReset) {
+			globalSoonestReset = rst
+		}
+	}
+
+	if !checkedAny || !allExhausted {
+		if _, had := prefs.ExhaustedSince[rt.ID]; had {
+			delete(prefs.ExhaustedSince, rt.ID)
+			saveTrayPrefs(prefsPath, *prefs)
+		}
+		return false
+	}
+
+	// Show again when any account's reset is within 10 minutes
+	if globalSoonestReset > 0 && globalSoonestReset-now <= showBeforeSec {
+		return false
+	}
+
+	// Hide immediately when the soonest reset across all accounts is more than 1 day away
+	if globalSoonestReset > 0 && globalSoonestReset-now > oneDaySec {
+		return true
+	}
+
+	since, exists := prefs.ExhaustedSince[rt.ID]
+	if !exists || since <= 0 {
+		prefs.ExhaustedSince[rt.ID] = now
+		saveTrayPrefs(prefsPath, *prefs)
+		return false
+	}
+	return now-since >= hideAfterSec
+}
+
+func loadTrayPrefs(path, legacyPath string) trayPrefs {
+	prefs := trayPrefs{
+		Visible:           make(map[string]bool),
+		StatusBarMode:     true,
+		AutoHideExhausted: true,
+		ExhaustedSince:    make(map[string]int64),
+	}
+	if raw, err := os.ReadFile(path); err == nil {
+		var rawMap map[string]json.RawMessage
+		if json.Unmarshal(raw, &rawMap) == nil {
+			if json.Unmarshal(raw, &prefs) == nil {
+				if prefs.Visible == nil {
+					prefs.Visible = make(map[string]bool)
+				}
+				if prefs.ExhaustedSince == nil {
+					prefs.ExhaustedSince = make(map[string]int64)
+				}
+				if _, hasKey := rawMap["autoHideExhausted"]; !hasKey {
+					prefs.AutoHideExhausted = true
+				}
+				return prefs
+			}
+		}
+	}
+	if raw, err := os.ReadFile(legacyPath); err == nil {
+		_ = json.Unmarshal(raw, &prefs.Visible)
+	}
+	return prefs
+}
+
+func saveTrayPrefs(path string, prefs trayPrefs) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	raw, err := json.MarshalIndent(prefs, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(path, raw, 0o600)
+}
+
 func randomToken(bytesLen int) string {
 	b := make([]byte, bytesLen)
 	if _, err := rand.Read(b); err != nil {
@@ -285,33 +760,15 @@ func randomToken(bytesLen int) string {
 	return hex.EncodeToString(b)
 }
 
-func launchBrowser(url string) error {
+func launchBrowser(targetURL string) error {
 	switch runtime.GOOS {
 	case "darwin":
-		return exec.Command("open", url).Start()
+		return exec.Command("open", targetURL).Start()
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL).Start()
 	default:
-		return exec.Command("xdg-open", url).Start()
+		return exec.Command("xdg-open", targetURL).Start()
 	}
-}
-
-func copyClipboard(text string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("pbcopy")
-	case "windows":
-		cmd = exec.Command("clip")
-	default:
-		if _, err := exec.LookPath("wl-copy"); err == nil {
-			cmd = exec.Command("wl-copy")
-		} else {
-			cmd = exec.Command("xclip", "-selection", "clipboard")
-		}
-	}
-	cmd.Stdin = strings.NewReader(text)
-	return cmd.Run()
 }
 
 func focusRunningWindow(pidFile string) bool {

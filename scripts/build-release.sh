@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${VERSION:-0.1.0}"
 VERSION="${VERSION#v}"
-APP_NAME="Agent Runtime Manager"
+APP_NAME="Agent Runtime"
 BUNDLE_ID="app.duinch.agent-runtime-manager"
 OUT_DIR="${ROOT}/dist"
 BIN_DIR="${OUT_DIR}/bin"
@@ -103,6 +103,9 @@ package_macos_dmg() {
   cp "${app_bin}" "${app_bundle}/Contents/MacOS/AgentRuntimeManager"
   cp "${sdk_bin}" "${app_bundle}/Contents/MacOS/agent-runtime-sdk"
   chmod +x "${app_bundle}/Contents/MacOS/AgentRuntimeManager" "${app_bundle}/Contents/MacOS/agent-runtime-sdk"
+  if [[ -f "${ROOT}/assets/AppIcon.icns" ]]; then
+    cp "${ROOT}/assets/AppIcon.icns" "${app_bundle}/Contents/Resources/AppIcon.icns"
+  fi
 
   cat > "${app_bundle}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -121,11 +124,15 @@ package_macos_dmg() {
   <string>${VERSION}</string>
   <key>CFBundleExecutable</key>
   <string>AgentRuntimeManager</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>LSUIElement</key>
   <true/>
 </dict>
 </plist>

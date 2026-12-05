@@ -274,7 +274,7 @@ func ProbeAntigravityUsage(ctx context.Context, binaryPath string, env map[strin
 		if strings.Contains(strings.ToLower(g.Name), "gemini") {
 			prefix = "Gemini "
 		} else if strings.Contains(strings.ToLower(g.Name), "claude") {
-			prefix = "3P "
+			prefix = "Claude "
 		}
 		for _, b := range g.Buckets {
 			winLabel := b.Window
