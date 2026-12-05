@@ -607,14 +607,7 @@ func formatAgentFanTooltip(rt trayRuntime, now int64) string {
 		} else {
 			line = fmt.Sprintf("%s: %d%%", label, pct)
 			if l.ResetsAt > now {
-				rem := time.Duration(l.ResetsAt-now) * time.Second
-				if rem >= 24*time.Hour {
-					line += fmt.Sprintf(" (resets in %dd %dh)", int(rem.Hours())/24, int(rem.Hours())%24)
-				} else if rem >= time.Hour {
-					line += fmt.Sprintf(" (resets in %dh %dm)", int(rem.Hours()), int(rem.Minutes())%60)
-				} else {
-					line += fmt.Sprintf(" (resets in %dm)", int(rem.Minutes()))
-				}
+				line += fmt.Sprintf(" (resets %s)", time.Unix(l.ResetsAt, 0).Local().Format("2 Jan, 15:04"))
 			}
 		}
 		lines = append(lines, line)

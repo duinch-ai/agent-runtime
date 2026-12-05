@@ -34,6 +34,9 @@ func main() {
 		case "serve":
 			runServe(os.Args[2:])
 			return
+		case "usage", "fan", "status":
+			runUsage(os.Args[2:])
+			return
 		case "help", "-h", "--help":
 			printUsage()
 			return
@@ -48,7 +51,16 @@ func printUsage() {
 
 Usage:
   agent-runtime-sdk serve [flags]
+  agent-runtime-sdk usage [flags]
   agent-runtime-sdk version
+
+Usage flags:
+  -data string       Data directory for settings & sessions (default "~/.agent-runtime-go")
+  -recheck           Force fresh probe instead of cached limits (default true)
+  -all               Include non-active runtimes (default false)
+  -watch             Refresh usage view continuously every 60s
+  -json              Emit JSON output instead of terminal fan gauge
+  -no-color          Disable ANSI colors
 
 Serve flags:
   -addr string       Listen address (default "127.0.0.1:0" when -print-ready, else "127.0.0.1:4317")

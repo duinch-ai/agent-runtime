@@ -360,30 +360,17 @@
     if (Number.isNaN(d.getTime())) return { short: "", full: "" };
     const now = new Date();
     const diffSec = Math.floor((d.getTime() - now.getTime()) / 1000);
-    const sameDay =
-      d.getFullYear() === now.getFullYear() &&
-      d.getMonth() === now.getMonth() &&
-      d.getDate() === now.getDate();
 
     const full = d.toLocaleString(undefined, {
-      month: "short",
       day: "numeric",
+      month: "short",
       hour: "2-digit",
       minute: "2-digit",
+      hour12: false,
     });
 
     if (diffSec <= 0) {
-      return { short: "refreshed", full: `Refreshed at ${full} (refresh to update)` };
-    }
-    const timeStr = d.toLocaleTimeString(undefined, {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    if (sameDay) {
-      const hrs = Math.floor(diffSec / 3600);
-      const mins = Math.max(1, Math.floor((diffSec % 3600) / 60));
-      const rel = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
-      return { short: `resets ${timeStr}`, full: `Resets at ${full} (in ${rel})` };
+      return { short: "refreshed", full: `Refreshed at ${full}` };
     }
     return { short: `resets ${full}`, full: `Resets at ${full}` };
   }

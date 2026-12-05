@@ -304,7 +304,7 @@ func (u *nativeUI) buildOverviewTab(rt core.RuntimeStatus) fyne.CanvasObject {
 			bar.SetValue(l.UsedPercent / 100.0)
 			resetStr := ""
 			if l.ResetsAt > 0 {
-				resetStr = " · resets " + time.Unix(l.ResetsAt, 0).Format("Jan 2, 03:04 PM")
+				resetStr = " · resets " + time.Unix(l.ResetsAt, 0).Local().Format("2 Jan, 15:04")
 			}
 			lbl := widget.NewLabel(fmt.Sprintf("%s (%.0f%%%s)", l.Label, l.UsedPercent, resetStr))
 			form.Add(container.NewVBox(lbl, bar))
@@ -408,7 +408,7 @@ func (u *nativeUI) buildAccountsTab(rt core.RuntimeStatus) fyne.CanvasObject {
 						}
 						resetStr := ""
 						if l.ResetsAt > 0 {
-							resetStr = " · resets " + time.Unix(l.ResetsAt, 0).Format("Jan 2, 03:04 PM")
+							resetStr = " · resets " + time.Unix(l.ResetsAt, 0).Local().Format("2 Jan, 15:04")
 						}
 						leftCol.Add(widget.NewLabel(fmt.Sprintf("%s: %.0f%%%s", l.Label, l.UsedPercent, resetStr)))
 					}
