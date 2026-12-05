@@ -191,6 +191,21 @@ For **Electron, Tauri, Node.js, Python, Flutter, or Web apps**:
 
 ---
 
+## Running Alongside Third-Party Host Apps
+
+When a user installs **Agent Runtime** (desktop app) alongside a third-party app that embeds `core`/`ui` or spawns `agent-runtime-sdk`:
+
+1. **Avoid port collisions (`127.0.0.1:4317`)**:
+   - The standalone **Agent Runtime** desktop app binds `127.0.0.1:4317` by default.
+   - Host apps should either call `core.Service` in-process without opening an HTTP listener, or bind an ephemeral port (`127.0.0.1:0`, e.g., `agent-runtime-sdk serve -print-ready -token auto`). Do **not** hardcode `:4317` in embedded host apps, or launching alongside the desktop app will fail with `address already in use`.
+2. **Isolate host preferences with `AppID` & `DataDirectory`**:
+   - Always pass a unique `AppID` in `core.HostConfig` / `service.NewAgentRuntimeService` so per-app runtime enable/disable toggles stay scoped to your app.
+   - Pass an app-specific `DataDirectory` if you want completely isolated settings/vault files instead of sharing `~/.agent-runtime-go` (concurrent writes from two separate processes to the same `DataDirectory` are not cross-process locked).
+3. **Shared host CLI state**:
+   - All apps manage the user's actual installed CLI tools (`~/.claude`, `~/.codex`, Antigravity, etc.). Switching an active Vault account or signing in/out from one app changes the underlying CLI authentication state for other apps on the same machine.
+
+---
+
 ## Build & Test
 
 ```bash
