@@ -1243,6 +1243,49 @@ body.embed .shell {
   flex-shrink: 0;
 }
 
+.about-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.about-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.about-key {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.about-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.about-link:hover {
+  text-decoration: underline;
+}
+
+.about-credits {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.about-credits-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .account-menu-item:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
 }

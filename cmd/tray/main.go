@@ -49,10 +49,22 @@ func main() {
 		return
 	}
 
+	urlFile := filepath.Join(*dataDir, "tray-local-url")
+	winPIDFile := filepath.Join(*dataDir, "tray-window.pid")
+
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
-		// If already running, open the existing Web UI and exit cleanly.
-		_ = launchBrowser("http://" + *addr)
+		// If already running, focus existing native window or open a native window instead of launching a browser.
+		if focusRunningWindow(winPIDFile) {
+			return
+		}
+		targetURL := "http://" + *addr
+		if raw, readErr := os.ReadFile(urlFile); readErr == nil {
+			if saved := strings.TrimSpace(string(raw)); saved != "" {
+				targetURL = saved
+			}
+		}
+		runNativeWindow("Agent Runtime Manager", targetURL)
 		return
 	}
 
@@ -85,6 +97,7 @@ func main() {
 
 	actualURL := "http://" + ln.Addr().String()
 	localURL := actualURL + "/?token=" + authToken
+	_ = os.WriteFile(urlFile, []byte(localURL), 0o600)
 
 	var (
 		tunMu      sync.Mutex
@@ -100,7 +113,9 @@ func main() {
 	openNativeWindow := func() {
 		winMu.Lock()
 		if winCmd != nil && winCmd.Process != nil {
+			pid := winCmd.Process.Pid
 			winMu.Unlock()
+			focusPID(pid)
 			return
 		}
 		exe, err := os.Executable()
@@ -116,10 +131,12 @@ func main() {
 			return
 		}
 		winCmd = cmd
+		_ = os.WriteFile(winPIDFile, []byte(fmt.Sprintf("%d", cmd.Process.Pid)), 0o600)
 		winMu.Unlock()
 
 		go func() {
 			_ = cmd.Wait()
+			_ = os.Remove(winPIDFile)
 			winMu.Lock()
 			if winCmd == cmd {
 				winCmd = nil
@@ -202,6 +219,7 @@ func main() {
 		if *startTunnel {
 			go startTun()
 		}
+		openNativeWindow()
 
 		go func() {
 			for {
@@ -240,6 +258,8 @@ func main() {
 
 	onExit := func() {
 		closeNativeWindow()
+		_ = os.Remove(winPIDFile)
+		_ = os.Remove(urlFile)
 		tunMu.Lock()
 		tun := activeTun
 		activeTun = nil
@@ -292,4 +312,24 @@ func copyClipboard(text string) error {
 	}
 	cmd.Stdin = strings.NewReader(text)
 	return cmd.Run()
+}
+
+func focusRunningWindow(pidFile string) bool {
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		return false
+	}
+	var pid int
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &pid); err != nil || pid <= 0 {
+		return false
+	}
+	return focusPID(pid)
+}
+
+func focusPID(pid int) bool {
+	if runtime.GOOS != "darwin" || pid <= 0 {
+		return false
+	}
+	script := fmt.Sprintf(`tell application "System Events" to set frontmost of every process whose unix id is %d to true`, pid)
+	return exec.Command("osascript", "-e", script).Run() == nil
 }

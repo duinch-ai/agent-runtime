@@ -175,6 +175,10 @@
     if (updateBtn && !updateBtn.dataset.updateVersion) {
       updateBtn.textContent = state.lang === "vi" ? "Kiểm tra cập nhật" : "Check for Updates";
     }
+    const aboutBtn = document.getElementById("header-about-btn");
+    if (aboutBtn) {
+      aboutBtn.textContent = state.lang === "vi" ? "Giới thiệu" : "About";
+    }
     updateHeaderTunnelUI();
     document.title = t("pageTitle");
   }
@@ -2620,6 +2624,52 @@
 
   document.getElementById("header-lang-select")?.addEventListener("change", (e) => {
     setLang(e.currentTarget.value);
+  });
+
+  const aboutModal = document.getElementById("about-modal");
+
+  function openAboutModal() {
+    if (!aboutModal) return;
+    const isVi = state.lang === "vi";
+    const titleEl = document.getElementById("about-modal-title");
+    const verLbl = document.getElementById("about-version-label");
+    const verVal = document.getElementById("about-version-val");
+    const copyLbl = document.getElementById("about-copyright-label");
+    const repoLbl = document.getElementById("about-repo-label");
+    const credLbl = document.getElementById("about-credits-label");
+    const credText = document.getElementById("about-credits-text");
+    const closeBtn = document.getElementById("about-close-btn");
+    if (titleEl) titleEl.textContent = isVi ? "Giới thiệu Agent Runtime Manager" : "About Agent Runtime Manager";
+    if (verLbl) verLbl.textContent = isVi ? "Phiên bản" : "Version";
+    if (copyLbl) copyLbl.textContent = isVi ? "Bản quyền" : "Copyright";
+    if (repoLbl) repoLbl.textContent = isVi ? "Mã nguồn" : "Repository";
+    if (credLbl) credLbl.textContent = "Credits";
+    if (credText) {
+      credText.textContent = isVi
+        ? "Công cụ quản lý các CLI AI agent trên máy (Antigravity, Claude Code, Codex, OpenCode, ACP v1), chuyển đổi đa tài khoản theo hạn mức và truy cập từ xa qua Cloudflare Tunnel."
+        : "Built for managing local AI coding runtimes (Antigravity, Claude Code, Codex, OpenCode, ACP v1), multi-account vaults, quota auto-switching, and Cloudflare Tunnel remote access.";
+    }
+    if (closeBtn) closeBtn.textContent = isVi ? "Đóng" : "Close";
+    apiJSON("/api/app-update").then((info) => {
+      if (verVal && info.currentVersion) {
+        verVal.textContent = "v" + info.currentVersion;
+      }
+    }).catch(() => {});
+    aboutModal.classList.remove("hidden");
+  }
+
+  function closeAboutModal() {
+    aboutModal?.classList.add("hidden");
+  }
+
+  document.getElementById("header-about-btn")?.addEventListener("click", () => {
+    closeHeaderMoreMenu();
+    openAboutModal();
+  });
+  document.getElementById("about-modal-close")?.addEventListener("click", closeAboutModal);
+  document.getElementById("about-close-btn")?.addEventListener("click", closeAboutModal);
+  aboutModal?.addEventListener("click", (e) => {
+    if (e.target === aboutModal) closeAboutModal();
   });
 
   document.getElementById("header-update-btn")?.addEventListener("click", async (e) => {
