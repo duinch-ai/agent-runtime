@@ -1,7 +1,10 @@
 package webui
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bufio"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -24,6 +27,7 @@ import (
 
 	"github.com/duinch-ai/agent-runtime/pkg/discovery"
 	"github.com/duinch-ai/agent-runtime/pkg/service"
+	"github.com/duinch-ai/agent-runtime/pkg/tunnel"
 	"github.com/duinch-ai/agent-runtime/pkg/session"
 	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
@@ -42,10 +46,21 @@ type RuntimeModelPref struct {
 	ReasoningLevel string `json:"reasoningLevel,omitempty"`
 }
 
+type TunnelTokenEntry struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Token     string `json:"token"`
+	PublicURL string `json:"publicUrl,omitempty"`
+	LastUsed  string `json:"lastUsed"`
+}
+
 type uiPrefs struct {
-	DefaultRuntime types.AgentRuntimeID                    `json:"defaultRuntime,omitempty"`
-	Selection      *ModelSelection                         `json:"selection,omitempty"`
-	RuntimeModels  map[types.AgentRuntimeID]RuntimeModelPref `json:"runtimeModels,omitempty"`
+	DefaultRuntime  types.AgentRuntimeID                    `json:"defaultRuntime,omitempty"`
+	Selection       *ModelSelection                         `json:"selection,omitempty"`
+	RuntimeModels   map[types.AgentRuntimeID]RuntimeModelPref `json:"runtimeModels,omitempty"`
+	TunnelToken     string                                  `json:"tunnelToken,omitempty"`
+	TunnelPublicURL string                                  `json:"tunnelPublicUrl,omitempty"`
+	TunnelHistory   []TunnelTokenEntry                      `json:"tunnelHistory,omitempty"`
 	// AppEnabled stores per-host-app runtime enabled/disabled overrides (scoped by appId).
 	AppEnabled map[string]map[types.AgentRuntimeID]bool `json:"appEnabled,omitempty"`
 }
@@ -82,14 +97,17 @@ type Options struct {
 
 // Server exposes a self-contained HTTP API and embedded SPA for managing agent runtimes.
 type Server struct {
-	svc         *service.AgentRuntimeService
-	opts        Options
-	prefsPath   string
-	mu          sync.Mutex
-	prefs       uiPrefs
-	loginMu     sync.Mutex
-	loginInputs map[string]io.WriteCloser
-	mux         *http.ServeMux
+	svc          *service.AgentRuntimeService
+	opts         Options
+	prefsPath    string
+	mu           sync.Mutex
+	prefs        uiPrefs
+	loginMu      sync.Mutex
+	loginInputs  map[string]io.WriteCloser
+	tunnelMu     sync.Mutex
+	activeTunnel *tunnel.Tunnel
+	tunnelURL    string
+	mux          *http.ServeMux
 }
 
 func NewServer(svc *service.AgentRuntimeService, opts ...Options) *Server {
@@ -224,6 +242,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/login-history", s.handleClearLoginHistory)
 	s.mux.HandleFunc("POST /api/runtimes/acp", s.handleRegisterAcp)
 	s.mux.HandleFunc("DELETE /api/runtimes/acp/{id}", s.handleUnregisterAcp)
+	s.mux.HandleFunc("GET /api/tunnel", s.handleGetTunnel)
+	s.mux.HandleFunc("POST /api/tunnel", s.handleToggleTunnel)
+	s.mux.HandleFunc("GET /api/app-update", s.handleCheckAppUpdate)
+	s.mux.HandleFunc("POST /api/app-update", s.handleApplyAppUpdate)
 
 	sub, err := fs.Sub(staticFiles, "static")
 	if err != nil {
@@ -1142,6 +1164,538 @@ func (s *Server) handleLogoutProfile(w http.ResponseWriter, r *http.Request) {
 		"profiles":  s.svc.ListProfiles(id),
 		"runtime":   s.toView(st),
 	})
+}
+
+func maskTunnelToken(tok string) string {
+	s := strings.TrimSpace(tok)
+	if len(s) <= 10 {
+		if len(s) <= 4 {
+			return "••••"
+		}
+		return s[:4] + "••••"
+	}
+	return s[:6] + "••••" + s[len(s)-4:]
+}
+
+func (s *Server) recordTunnelTokenLocked(tok, pubURL string) {
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		return
+	}
+	pubURL = strings.TrimSpace(pubURL)
+	label := pubURL
+	if label == "" {
+		label = maskTunnelToken(tok)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	entry := TunnelTokenEntry{
+		ID:        randomIDHex(6),
+		Label:     label,
+		Token:     tok,
+		PublicURL: pubURL,
+		LastUsed:  now,
+	}
+	filtered := make([]TunnelTokenEntry, 0, len(s.prefs.TunnelHistory)+1)
+	filtered = append(filtered, entry)
+	for _, existing := range s.prefs.TunnelHistory {
+		if existing.Token == tok {
+			continue
+		}
+		filtered = append(filtered, existing)
+		if len(filtered) >= 10 {
+			break
+		}
+	}
+	s.prefs.TunnelHistory = filtered
+}
+
+func randomIDHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+func (s *Server) handleGetTunnel(w http.ResponseWriter, r *http.Request) {
+	s.tunnelMu.Lock()
+	running := s.activeTunnel != nil
+	u := s.tunnelURL
+	s.tunnelMu.Unlock()
+	s.mu.Lock()
+	hasToken := strings.TrimSpace(s.prefs.TunnelToken) != "" || strings.TrimSpace(os.Getenv("CLOUDFLARE_TUNNEL_TOKEN")) != ""
+	pubURL := s.prefs.TunnelPublicURL
+	hist := make([]map[string]any, 0, len(s.prefs.TunnelHistory))
+	for _, h := range s.prefs.TunnelHistory {
+		hist = append(hist, map[string]any{
+			"id":           h.ID,
+			"label":        h.Label,
+			"tokenPreview": maskTunnelToken(h.Token),
+			"publicUrl":    h.PublicURL,
+			"lastUsed":     h.LastUsed,
+			"active":       h.Token == s.prefs.TunnelToken,
+		})
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"running":        running,
+		"url":            u,
+		"hasTunnelToken": hasToken,
+		"publicUrl":      pubURL,
+		"history":        hist,
+	})
+}
+
+func (s *Server) handleToggleTunnel(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled        *bool   `json:"enabled"`
+		TunnelToken    *string `json:"tunnelToken,omitempty"`
+		PublicURL      *string `json:"publicUrl,omitempty"`
+		TunnelID       string  `json:"tunnelId,omitempty"`
+		DeleteTunnelID string  `json:"deleteTunnelId,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+
+	if body.DeleteTunnelID != "" {
+		s.mu.Lock()
+		next := make([]TunnelTokenEntry, 0, len(s.prefs.TunnelHistory))
+		for _, h := range s.prefs.TunnelHistory {
+			if h.ID == body.DeleteTunnelID {
+				if h.Token == s.prefs.TunnelToken {
+					s.prefs.TunnelToken = ""
+					s.prefs.TunnelPublicURL = ""
+				}
+				continue
+			}
+			next = append(next, h)
+		}
+		s.prefs.TunnelHistory = next
+		s.savePrefsLocked()
+		s.mu.Unlock()
+		s.handleGetTunnel(w, r)
+		return
+	}
+
+	if body.TunnelID != "" {
+		s.mu.Lock()
+		for _, h := range s.prefs.TunnelHistory {
+			if h.ID == body.TunnelID {
+				s.prefs.TunnelToken = h.Token
+				s.prefs.TunnelPublicURL = h.PublicURL
+				s.recordTunnelTokenLocked(h.Token, h.PublicURL)
+				s.savePrefsLocked()
+				break
+			}
+		}
+		s.mu.Unlock()
+		if body.Enabled == nil {
+			s.handleGetTunnel(w, r)
+			return
+		}
+	}
+
+	if body.TunnelToken != nil || body.PublicURL != nil {
+		s.mu.Lock()
+		if body.TunnelToken != nil {
+			s.prefs.TunnelToken = strings.TrimSpace(*body.TunnelToken)
+		}
+		if body.PublicURL != nil {
+			s.prefs.TunnelPublicURL = strings.TrimSpace(*body.PublicURL)
+		}
+		if s.prefs.TunnelToken != "" {
+			s.recordTunnelTokenLocked(s.prefs.TunnelToken, s.prefs.TunnelPublicURL)
+		}
+		s.savePrefsLocked()
+		s.mu.Unlock()
+		if body.Enabled == nil {
+			s.handleGetTunnel(w, r)
+			return
+		}
+	}
+
+	enabled := body.Enabled != nil && *body.Enabled
+	if !enabled {
+		s.tunnelMu.Lock()
+		tun := s.activeTunnel
+		s.activeTunnel = nil
+		s.tunnelURL = ""
+		s.tunnelMu.Unlock()
+		if tun != nil {
+			tun.Stop()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"running": false,
+			"url":     "",
+		})
+		return
+	}
+
+	s.tunnelMu.Lock()
+	if s.activeTunnel != nil {
+		u := s.tunnelURL
+		s.tunnelMu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"running": true,
+			"url":     u,
+		})
+		return
+	}
+	s.tunnelMu.Unlock()
+
+	s.mu.Lock()
+	savedToken := strings.TrimSpace(s.prefs.TunnelToken)
+	savedPubURL := strings.TrimSpace(s.prefs.TunnelPublicURL)
+	s.mu.Unlock()
+	if savedToken == "" {
+		savedToken = strings.TrimSpace(os.Getenv("CLOUDFLARE_TUNNEL_TOKEN"))
+	}
+
+	var (
+		tun *tunnel.Tunnel
+		err error
+	)
+	if savedToken != "" {
+		tun, err = tunnel.StartWithToken(context.Background(), savedToken, savedPubURL)
+	} else {
+		host := r.Host
+		if host == "" {
+			host = "127.0.0.1:4317"
+		}
+		tun, err = tunnel.Start(context.Background(), "http://"+host)
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	remoteURL := tun.URL()
+	if s.opts.AuthToken != "" && strings.HasPrefix(remoteURL, "http") {
+		remoteURL += "/?token=" + s.opts.AuthToken
+	}
+
+	s.tunnelMu.Lock()
+	s.activeTunnel = tun
+	s.tunnelURL = remoteURL
+	s.tunnelMu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"running": true,
+		"url":     remoteURL,
+	})
+}
+
+const githubReleaseLatestAPI = "https://api.github.com/repos/duinch-ai/agent-runtime/releases/latest"
+
+type ghReleaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+type ghReleaseInfo struct {
+	TagName string           `json:"tag_name"`
+	HTMLURL string           `json:"html_url"`
+	Assets  []ghReleaseAsset `json:"assets"`
+}
+
+func (s *Server) fetchLatestRelease(ctx context.Context) (ghReleaseInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubReleaseLatestAPI, nil)
+	if err != nil {
+		return ghReleaseInfo{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "agent-runtime-manager")
+	client := &http.Client{Timeout: 12 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ghReleaseInfo{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ghReleaseInfo{}, fmt.Errorf("github release check failed: HTTP %d", resp.StatusCode)
+	}
+	var rel ghReleaseInfo
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+		return ghReleaseInfo{}, err
+	}
+	return rel, nil
+}
+
+func selectReleaseAsset(rel ghReleaseInfo, appID string) (ghReleaseAsset, bool) {
+	ver := strings.TrimPrefix(rel.TagName, "v")
+	isTray := strings.Contains(appID, "tray")
+	if exe, err := os.Executable(); err == nil && strings.Contains(strings.ToLower(filepath.Base(exe)), "tray") {
+		isTray = true
+	}
+
+	var wantNames []string
+	if isTray {
+		switch runtime.GOOS {
+		case "darwin":
+			wantNames = []string{
+				fmt.Sprintf("Agent-Runtime-Manager-%s-macos-%s.dmg", ver, runtime.GOARCH),
+				fmt.Sprintf("Agent-Runtime-Manager-%s-macos-universal.dmg", ver),
+			}
+		case "windows":
+			wantNames = []string{fmt.Sprintf("Agent-Runtime-Tray-%s-windows-%s.exe", ver, runtime.GOARCH)}
+		default:
+			wantNames = []string{fmt.Sprintf("Agent-Runtime-Tray-%s-%s-%s.tar.gz", ver, runtime.GOOS, runtime.GOARCH)}
+		}
+	} else {
+		if runtime.GOOS == "windows" {
+			wantNames = []string{fmt.Sprintf("agent-runtime-headless-%s-windows-%s.zip", ver, runtime.GOARCH)}
+		} else {
+			wantNames = []string{fmt.Sprintf("agent-runtime-headless-%s-%s-%s.tar.gz", ver, runtime.GOOS, runtime.GOARCH)}
+		}
+	}
+	for _, want := range wantNames {
+		for _, a := range rel.Assets {
+			if a.Name == want {
+				return a, true
+			}
+		}
+	}
+	return ghReleaseAsset{}, false
+}
+
+func (s *Server) handleCheckAppUpdate(w http.ResponseWriter, r *http.Request) {
+	rel, err := s.fetchLatestRelease(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	cur := strings.TrimPrefix(strings.TrimSpace(s.svc.Host.AppVersion), "v")
+	latest := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+	updateAvail := latest != "" && (cur == "" || discovery.CompareVersions(cur, latest) < 0)
+	asset, _ := selectReleaseAsset(rel, s.svc.Host.AppID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"currentVersion":  cur,
+		"latestVersion":   latest,
+		"updateAvailable": updateAvail,
+		"releaseUrl":      rel.HTMLURL,
+		"assetName":       asset.Name,
+		"assetUrl":        asset.BrowserDownloadURL,
+	})
+}
+
+func (s *Server) handleApplyAppUpdate(w http.ResponseWriter, r *http.Request) {
+	rel, err := s.fetchLatestRelease(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	asset, ok := selectReleaseAsset(rel, s.svc.Host.AppID)
+	if !ok || asset.BrowserDownloadURL == "" {
+		writeError(w, http.StatusNotFound, "no matching release asset found for this platform")
+		return
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, asset.BrowserDownloadURL, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	req.Header.Set("User-Agent", "agent-runtime-manager")
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("download failed: HTTP %d", resp.StatusCode))
+		return
+	}
+
+	// For macOS .dmg, save to ~/Downloads and open it for the user.
+	if strings.HasSuffix(asset.Name, ".dmg") {
+		home, _ := os.UserHomeDir()
+		dlPath := filepath.Join(home, "Downloads", asset.Name)
+		out, err := os.Create(dlPath)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if _, err := io.Copy(out, resp.Body); err != nil {
+			out.Close()
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out.Close()
+		_ = exec.Command("open", dlPath).Start()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"updated":        false,
+			"downloadedPath": dlPath,
+			"latestVersion":  strings.TrimPrefix(rel.TagName, "v"),
+			"message":        fmt.Sprintf("Downloaded %s to Downloads", asset.Name),
+		})
+		return
+	}
+
+	tmpDir, err := os.MkdirTemp("", "agent-runtime-update-*")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer os.RemoveAll(tmpDir)
+
+	archivePath := filepath.Join(tmpDir, asset.Name)
+	f, err := os.Create(archivePath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		f.Close()
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	f.Close()
+
+	var newBinPath string
+	switch {
+	case strings.HasSuffix(asset.Name, ".tar.gz"):
+		newBinPath, err = extractFirstTarGzBinary(archivePath, tmpDir)
+	case strings.HasSuffix(asset.Name, ".zip"):
+		newBinPath, err = extractFirstZipBinary(archivePath, tmpDir)
+	default:
+		newBinPath = archivePath
+	}
+	if err != nil || newBinPath == "" {
+		msg := "failed to extract binary"
+		if err != nil {
+			msg = err.Error()
+		}
+		writeError(w, http.StatusInternalServerError, msg)
+		return
+	}
+	_ = os.Chmod(newBinPath, 0o755)
+
+	exePath, err := os.Executable()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// If running via `go run` temporary build binary, install to ~/.local/bin instead of replacing temp cache.
+	targetPath := exePath
+	if strings.Contains(exePath, "go-build") {
+		home, _ := os.UserHomeDir()
+		targetDir := filepath.Join(home, ".local", "bin")
+		_ = os.MkdirAll(targetDir, 0o755)
+		targetPath = filepath.Join(targetDir, filepath.Base(newBinPath))
+	} else if runtime.GOOS == "windows" {
+		_ = os.Remove(targetPath + ".old")
+		_ = os.Rename(targetPath, targetPath+".old")
+	}
+
+	if err := copyFileAtomic(newBinPath, targetPath); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"updated":       true,
+		"installedPath": targetPath,
+		"latestVersion": strings.TrimPrefix(rel.TagName, "v"),
+		"message":       fmt.Sprintf("Updated to v%s (%s)", strings.TrimPrefix(rel.TagName, "v"), targetPath),
+	})
+}
+
+func extractFirstTarGzBinary(archivePath, dstDir string) (string, error) {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return "", err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		base := filepath.Base(hdr.Name)
+		if strings.HasPrefix(base, "agent-runtime-") && !strings.HasSuffix(base, ".desktop") {
+			outPath := filepath.Join(dstDir, base)
+			out, err := os.Create(outPath)
+			if err != nil {
+				return "", err
+			}
+			_, cerr := io.Copy(out, tr)
+			out.Close()
+			if cerr != nil {
+				return "", cerr
+			}
+			return outPath, nil
+		}
+	}
+	return "", fmt.Errorf("binary not found in %s", filepath.Base(archivePath))
+}
+
+func extractFirstZipBinary(archivePath, dstDir string) (string, error) {
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return "", err
+	}
+	defer zr.Close()
+	for _, zf := range zr.File {
+		base := filepath.Base(zf.Name)
+		if strings.HasPrefix(base, "agent-runtime-") && strings.HasSuffix(base, ".exe") {
+			rc, err := zf.Open()
+			if err != nil {
+				return "", err
+			}
+			outPath := filepath.Join(dstDir, base)
+			out, err := os.Create(outPath)
+			if err != nil {
+				rc.Close()
+				return "", err
+			}
+			_, cerr := io.Copy(out, rc)
+			out.Close()
+			rc.Close()
+			if cerr != nil {
+				return "", cerr
+			}
+			return outPath, nil
+		}
+	}
+	return "", fmt.Errorf("binary not found in %s", filepath.Base(archivePath))
+}
+
+func copyFileAtomic(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".tmp"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
 func (s *Server) handleGetLoginHistory(w http.ResponseWriter, r *http.Request) {

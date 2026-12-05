@@ -10,6 +10,7 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -91,6 +92,89 @@ func Start(parent context.Context, localURL string) (*Tunnel, error) {
 		cancel()
 		<-done
 		return nil, errors.New("timed out waiting for cloudflared tunnel URL")
+	case <-parent.Done():
+		cancel()
+		<-done
+		return nil, parent.Err()
+	}
+}
+
+// StartWithToken launches a persistent named Cloudflare Tunnel using a Zero Trust tunnel token
+// (`cloudflared tunnel --no-autoupdate run --token <token>`).
+func StartWithToken(parent context.Context, tunnelToken, publicURL string) (*Tunnel, error) {
+	tunnelToken = strings.TrimSpace(tunnelToken)
+	if tunnelToken == "" {
+		return nil, errors.New("tunnel token is empty")
+	}
+	binPath, err := exec.LookPath("cloudflared")
+	if err != nil {
+		return nil, errors.New("cloudflared binary not found in PATH (install via `brew install cloudflared` or https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)")
+	}
+
+	ctx, cancel := context.WithCancel(parent)
+	cmd := exec.CommandContext(ctx, binPath, "tunnel", "--no-autoupdate", "run", "--token", tunnelToken)
+
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("tunnel stderr pipe: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("tunnel stdout pipe: %w", err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return nil, fmt.Errorf("start cloudflared: %w", err)
+	}
+
+	done := make(chan struct{})
+	readyCh := make(chan struct{}, 1)
+
+	scan := func(r io.Reader) {
+		sc := bufio.NewScanner(r)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.Contains(line, "Registered tunnel connection") || strings.Contains(line, "connIndex=") {
+				select {
+				case readyCh <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}
+	go scan(stderr)
+	go scan(stdout)
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+
+	timer := time.NewTimer(20 * time.Second)
+	defer timer.Stop()
+
+	displayURL := strings.TrimSpace(publicURL)
+	if displayURL == "" {
+		displayURL = "Named Cloudflare Tunnel (connected)"
+	}
+
+	select {
+	case <-readyCh:
+		return &Tunnel{
+			url:    displayURL,
+			cmd:    cmd,
+			cancel: cancel,
+			done:   done,
+		}, nil
+	case <-done:
+		cancel()
+		return nil, errors.New("cloudflared exited before registering tunnel connection (check your tunnel token)")
+	case <-timer.C:
+		cancel()
+		<-done
+		return nil, errors.New("timed out waiting for named Cloudflare Tunnel connection")
 	case <-parent.Done():
 		cancel()
 		<-done

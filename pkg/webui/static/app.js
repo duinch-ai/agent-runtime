@@ -161,11 +161,43 @@
   function applyStaticI18n() {
     const titleEl = document.getElementById("page-title");
     const subEl = document.getElementById("page-subtitle");
-    const langBtn = document.getElementById("lang-toggle-btn");
+    const langLabelEl = document.getElementById("header-lang-label");
+    const langSelectEl = document.getElementById("header-lang-select");
     if (titleEl) titleEl.textContent = t("pageTitle");
     if (subEl) subEl.textContent = t("pageSubtitle");
-    if (langBtn) langBtn.textContent = state.lang.toUpperCase();
+    if (langLabelEl) {
+      langLabelEl.textContent = state.lang === "vi" ? "Ngôn ngữ" : "Language";
+    }
+    if (langSelectEl) {
+      langSelectEl.value = state.lang;
+    }
+    const updateBtn = document.getElementById("header-update-btn");
+    if (updateBtn && !updateBtn.dataset.updateVersion) {
+      updateBtn.textContent = state.lang === "vi" ? "Kiểm tra cập nhật" : "Check for Updates";
+    }
+    updateHeaderTunnelUI();
     document.title = t("pageTitle");
+  }
+
+  let headerTunnelState = { running: false, url: "", busy: false };
+
+  function updateHeaderTunnelUI() {
+    const tunBtn = document.getElementById("header-tunnel-btn");
+    const copyBtn = document.getElementById("header-tunnel-copy-btn");
+    if (tunBtn) {
+      tunBtn.disabled = headerTunnelState.busy;
+      if (headerTunnelState.busy) {
+        tunBtn.textContent = state.lang === "vi" ? "Đang xử lý Tunnel…" : "Updating Tunnel…";
+      } else if (headerTunnelState.running) {
+        tunBtn.textContent = state.lang === "vi" ? "Tắt Remote Tunnel" : "Stop Remote Tunnel";
+      } else {
+        tunBtn.textContent = state.lang === "vi" ? "Bật Remote Tunnel" : "Start Remote Tunnel";
+      }
+    }
+    if (copyBtn) {
+      copyBtn.textContent = state.lang === "vi" ? "Copy link từ xa" : "Copy Remote URL";
+      copyBtn.classList.toggle("hidden", !headerTunnelState.running || !headerTunnelState.url);
+    }
   }
 
   function setLang(next) {
@@ -929,7 +961,6 @@
           </div>
         </div>
         <div class="detail-actions">
-          <button id="detail-lang-btn" class="btn btn-secondary btn-sm lang-btn" type="button" title="Switch language">${esc(state.lang.toUpperCase())}</button>
           ${
             rt.isPlugin && !isSignedIn
               ? `<button id="remove-acp-btn" class="btn btn-danger btn-sm" type="button">Remove</button>`
@@ -953,9 +984,6 @@
     `;
 
     document.getElementById("back-btn").addEventListener("click", closeDetail);
-    document.getElementById("detail-lang-btn")?.addEventListener("click", () => {
-      setLang(state.lang === "vi" ? "en" : "vi");
-    });
 
     detailView.querySelectorAll("button.detail-tab[data-tab]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -2408,7 +2436,222 @@
     }
   });
 
+  const headerMoreBtn = document.getElementById("header-more-btn");
+  const headerMoreMenu = document.getElementById("header-more-menu");
+
+  function closeHeaderMoreMenu() {
+    if (!headerMoreMenu) return;
+    headerMoreMenu.classList.add("hidden");
+    headerMoreBtn?.setAttribute("aria-expanded", "false");
+  }
+
+  headerMoreBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!headerMoreMenu) return;
+    const isHidden = headerMoreMenu.classList.toggle("hidden");
+    headerMoreBtn.setAttribute("aria-expanded", isHidden ? "false" : "true");
+    if (!isHidden) {
+      apiJSON("/api/tunnel").then((d) => {
+        headerTunnelState = { running: Boolean(d.running), url: d.url || "", busy: false };
+        updateHeaderTunnelUI();
+      }).catch(() => {});
+    }
+  });
+
+  document.getElementById("header-tunnel-btn")?.addEventListener("click", async () => {
+    const nextEnabled = !headerTunnelState.running;
+    headerTunnelState.busy = true;
+    updateHeaderTunnelUI();
+    try {
+      const d = await apiJSON("/api/tunnel", {
+        method: "POST",
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      headerTunnelState = { running: Boolean(d.running), url: d.url || "", busy: false };
+      updateHeaderTunnelUI();
+      if (headerTunnelState.running && headerTunnelState.url) {
+        try {
+          await navigator.clipboard.writeText(headerTunnelState.url);
+          showToast(state.lang === "vi" ? "Đã bật Remote Tunnel & copy link" : "Remote Tunnel started & URL copied");
+        } catch {
+          showToast(state.lang === "vi" ? "Đã bật Remote Tunnel" : "Remote Tunnel started");
+        }
+      } else {
+        showToast(state.lang === "vi" ? "Đã tắt Remote Tunnel" : "Remote Tunnel stopped");
+      }
+    } catch (err) {
+      headerTunnelState.busy = false;
+      updateHeaderTunnelUI();
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("header-tunnel-copy-btn")?.addEventListener("click", async () => {
+    if (!headerTunnelState.url) return;
+    try {
+      await navigator.clipboard.writeText(headerTunnelState.url);
+      showToast(state.lang === "vi" ? "Đã copy link Remote Tunnel" : "Copied Remote Tunnel URL");
+    } catch {
+      showToast("Unable to copy URL");
+    }
+    closeHeaderMoreMenu();
+  });
+
+  const tunnelModal = document.getElementById("tunnel-modal");
+  const tunnelForm = document.getElementById("tunnel-form");
+  const tunnelTokenInput = document.getElementById("tunnel-token-input");
+  const tunnelUrlInput = document.getElementById("tunnel-url-input");
+  const tunnelFormError = document.getElementById("tunnel-form-error");
+
+  const tunnelHistoryWrap = document.getElementById("tunnel-history-wrap");
+
+  function renderTunnelHistory(history) {
+    if (!tunnelHistoryWrap) return;
+    if (!Array.isArray(history) || history.length === 0) {
+      tunnelHistoryWrap.innerHTML = "";
+      tunnelHistoryWrap.classList.add("hidden");
+      return;
+    }
+    const isVi = state.lang === "vi";
+    tunnelHistoryWrap.classList.remove("hidden");
+    tunnelHistoryWrap.innerHTML = `<div class="tunnel-history-title">${esc(isVi ? "Token đã dùng" : "Saved tokens")}</div>
+      <div class="tunnel-history-list">
+        ${history
+          .map(
+            (h) => `<div class="tunnel-history-item">
+              <div class="tunnel-history-info">
+                <span class="mono">${esc(h.label || h.tokenPreview)}</span>
+                ${h.active ? `<span class="pill pill-success">${esc(t("active"))}</span>` : ""}
+              </div>
+              <div class="tunnel-history-actions">
+                ${!h.active ? `<button type="button" class="btn btn-secondary btn-sm" data-use-tunnel-id="${esc(h.id)}">${esc(t("use"))}</button>` : ""}
+                <button type="button" class="btn btn-secondary btn-sm" data-del-tunnel-id="${esc(h.id)}" aria-label="${esc(t("delete"))}">×</button>
+              </div>
+            </div>`
+          )
+          .join("")}
+      </div>`;
+
+    tunnelHistoryWrap.querySelectorAll("button[data-use-tunnel-id]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const d = await apiJSON("/api/tunnel", {
+          method: "POST",
+          body: JSON.stringify({ tunnelId: btn.dataset.useTunnelId }),
+        });
+        if (tunnelUrlInput) tunnelUrlInput.value = d.publicUrl || "";
+        renderTunnelHistory(d.history || []);
+        showToast(isVi ? "Đã chọn lại Tunnel Token" : "Selected saved Tunnel Token");
+      });
+    });
+
+    tunnelHistoryWrap.querySelectorAll("button[data-del-tunnel-id]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const d = await apiJSON("/api/tunnel", {
+          method: "POST",
+          body: JSON.stringify({ deleteTunnelId: btn.dataset.delTunnelId }),
+        });
+        renderTunnelHistory(d.history || []);
+      });
+    });
+  }
+
+  function openTunnelModal() {
+    if (!tunnelModal) return;
+    const isVi = state.lang === "vi";
+    const titleEl = document.getElementById("tunnel-modal-title");
+    const tokLbl = document.getElementById("tunnel-token-label");
+    const urlLbl = document.getElementById("tunnel-url-label");
+    const cancelBtn = document.getElementById("tunnel-cancel-btn");
+    const saveBtn = document.getElementById("tunnel-save-btn");
+    if (titleEl) titleEl.textContent = isVi ? "Cấu hình Remote Tunnel" : "Remote Tunnel Settings";
+    if (tokLbl) tokLbl.textContent = isVi ? "Cloudflare Tunnel Token" : "Cloudflare Tunnel Token";
+    if (urlLbl) urlLbl.textContent = isVi ? "Domain cố định (tuỳ chọn)" : "Public URL (optional)";
+    if (tunnelTokenInput) tunnelTokenInput.placeholder = isVi ? "Để trống để dùng Quick Tunnel" : "Leave blank for Quick Tunnel";
+    if (cancelBtn) cancelBtn.textContent = t("cancel");
+    if (saveBtn) saveBtn.textContent = t("save");
+    tunnelFormError?.classList.add("hidden");
+    apiJSON("/api/tunnel").then((d) => {
+      if (tunnelUrlInput) tunnelUrlInput.value = d.publicUrl || "";
+      if (tunnelTokenInput) tunnelTokenInput.value = "";
+      renderTunnelHistory(d.history || []);
+    }).catch(() => {});
+    tunnelModal.classList.remove("hidden");
+    tunnelTokenInput?.focus();
+  }
+
+  function closeTunnelModal() {
+    tunnelModal?.classList.add("hidden");
+  }
+
+  document.getElementById("tunnel-modal-close")?.addEventListener("click", closeTunnelModal);
+  document.getElementById("tunnel-cancel-btn")?.addEventListener("click", closeTunnelModal);
+  tunnelModal?.addEventListener("click", (e) => {
+    if (e.target === tunnelModal) closeTunnelModal();
+  });
+
+  tunnelForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    tunnelFormError?.classList.add("hidden");
+    const tok = (tunnelTokenInput?.value || "").trim();
+    const pubUrl = (tunnelUrlInput?.value || "").trim();
+    try {
+      await apiJSON("/api/tunnel", {
+        method: "POST",
+        body: JSON.stringify({ tunnelToken: tok, publicUrl: pubUrl }),
+      });
+      closeTunnelModal();
+      showToast(
+        tok
+          ? (state.lang === "vi" ? "Đã lưu Tunnel Token cố định" : "Saved fixed Tunnel Token")
+          : (state.lang === "vi" ? "Đã chuyển về Quick Tunnel" : "Switched to Quick Tunnel")
+      );
+    } catch (err) {
+      if (tunnelFormError) {
+        tunnelFormError.textContent = err.message;
+        tunnelFormError.classList.remove("hidden");
+      }
+    }
+  });
+
+  document.getElementById("header-tunnel-token-btn")?.addEventListener("click", () => {
+    closeHeaderMoreMenu();
+    openTunnelModal();
+  });
+
+  document.getElementById("header-lang-select")?.addEventListener("change", (e) => {
+    setLang(e.currentTarget.value);
+  });
+
+  document.getElementById("header-update-btn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const isVi = state.lang === "vi";
+    btn.disabled = true;
+    btn.textContent = isVi ? "Đang kiểm tra…" : "Checking…";
+    try {
+      const info = await apiJSON("/api/app-update");
+      if (!info.updateAvailable) {
+        btn.disabled = false;
+        btn.textContent = isVi ? `Đã mới nhất (v${info.latestVersion || info.currentVersion})` : `Up to date (v${info.latestVersion || info.currentVersion})`;
+        showToast(btn.textContent);
+        return;
+      }
+      btn.textContent = isVi ? `Đang tải v${info.latestVersion}…` : `Updating to v${info.latestVersion}…`;
+      const res = await apiJSON("/api/app-update", { method: "POST" });
+      btn.disabled = false;
+      btn.textContent = isVi ? `Đã tải v${res.latestVersion}` : `Updated to v${res.latestVersion}`;
+      showToast(res.message || btn.textContent);
+      closeHeaderMoreMenu();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = isVi ? "Kiểm tra cập nhật" : "Check for Updates";
+      showToast(err.message);
+    }
+  });
+
   document.addEventListener("click", (e) => {
+    if (!e.target.closest("#header-more-wrap")) {
+      closeHeaderMoreMenu();
+    }
     if (state.openMenuProfileId && !e.target.closest(".account-menu-wrap")) {
       state.openMenuProfileId = null;
       if (state.selectedId) renderDetail();
@@ -2416,15 +2659,15 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.openMenuProfileId) {
-      state.openMenuProfileId = null;
-      if (state.selectedId) renderDetail();
+    if (e.key === "Escape") {
+      closeHeaderMoreMenu();
+      if (state.openMenuProfileId) {
+        state.openMenuProfileId = null;
+        if (state.selectedId) renderDetail();
+      }
     }
   });
 
-  document.getElementById("lang-toggle-btn")?.addEventListener("click", () => {
-    setLang(state.lang === "vi" ? "en" : "vi");
-  });
   applyStaticI18n();
   refreshBtn.addEventListener("click", () => loadRuntimes(true));
 

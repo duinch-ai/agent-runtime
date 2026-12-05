@@ -16,7 +16,6 @@
             <p id="page-subtitle" class="page-subtitle">Manage installed CLI runtimes, accounts, and usage limits.</p>
           </div>
           <div class="page-header-actions">
-            <button id="lang-toggle-btn" class="btn btn-secondary btn-sm lang-btn" type="button" title="Switch language">EN</button>
             <button
               id="refresh-btn"
               class="icon-btn"
@@ -29,6 +28,30 @@
                 <polyline points="21 3 21 9 15 9" />
               </svg>
             </button>
+            <div class="account-menu-wrap" id="header-more-wrap">
+              <button id="header-more-btn" class="icon-btn" type="button" title="More" aria-label="More options" aria-haspopup="menu" aria-expanded="false">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <circle cx="3" cy="8" r="1.35"/>
+                  <circle cx="8" cy="8" r="1.35"/>
+                  <circle cx="13" cy="8" r="1.35"/>
+                </svg>
+              </button>
+              <div id="header-more-menu" class="account-menu header-more-menu hidden" role="menu">
+                <button id="header-tunnel-btn" class="account-menu-item" type="button" role="menuitem">Start Remote Tunnel</button>
+                <button id="header-tunnel-copy-btn" class="account-menu-item hidden" type="button" role="menuitem">Copy Remote URL</button>
+                <button id="header-tunnel-token-btn" class="account-menu-item" type="button" role="menuitem">Tunnel Token…</button>
+                <div class="account-menu-sep" role="separator"></div>
+                <div class="header-menu-lang-row">
+                  <label id="header-lang-label" for="header-lang-select">Language</label>
+                  <select id="header-lang-select" class="header-lang-select" aria-label="Language">
+                    <option value="en">English</option>
+                    <option value="vi">Tiếng Việt</option>
+                  </select>
+                </div>
+                <div class="account-menu-sep" role="separator"></div>
+                <button id="header-update-btn" class="account-menu-item" type="button" role="menuitem">Check for Updates</button>
+              </div>
+            </div>
           </div>
         </header>
 
@@ -84,6 +107,36 @@
           <div class="modal-actions">
             <button type="button" id="acp-cancel-btn" class="btn btn-secondary">Cancel</button>
             <button type="submit" class="btn btn-primary">Add runtime</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Tunnel Token Modal -->
+    <div id="tunnel-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tunnel-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="tunnel-modal-title">Remote Tunnel Settings</h2>
+          <button id="tunnel-modal-close" class="icon-btn" type="button" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <form id="tunnel-form" class="modal-form">
+          <label class="field">
+            <span id="tunnel-token-label">Cloudflare Tunnel Token</span>
+            <input id="tunnel-token-input" name="tunnelToken" type="text" class="mono tunnel-token-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Leave blank for Quick Tunnel" />
+          </label>
+          <label class="field">
+            <span id="tunnel-url-label">Public URL (optional)</span>
+            <input id="tunnel-url-input" name="publicUrl" type="url" autocomplete="off" placeholder="https://agents.example.com" />
+          </label>
+          <div id="tunnel-history-wrap" class="hidden"></div>
+          <div id="tunnel-form-error" class="form-error hidden"></div>
+          <div class="modal-actions">
+            <button type="button" id="tunnel-cancel-btn" class="btn btn-secondary">Cancel</button>
+            <button type="submit" id="tunnel-save-btn" class="btn btn-primary">Save</button>
           </div>
         </form>
       </div>
