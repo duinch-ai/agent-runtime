@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"agent-runtime-go/pkg/service"
-	"agent-runtime-go/pkg/session"
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/service"
+	"github.com/duinch-ai/agent-runtime/pkg/session"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 func main() {

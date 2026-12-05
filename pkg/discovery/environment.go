@@ -7,11 +7,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 var sharedEnvVars = map[string]bool{
@@ -119,16 +120,25 @@ func CommonBinaryDirectories(home string) []string {
 		)
 		return dirs
 	}
-	return []string{
+	dirs := []string{
 		filepath.Join(home, ".local", "bin"),
 		filepath.Join(home, ".claude", "local"),
 		filepath.Join(home, ".opencode", "bin"),
 		filepath.Join(home, ".bun", "bin"),
 		filepath.Join(home, ".npm-global", "bin"),
 		filepath.Join(home, ".volta", "bin"),
-		"/opt/homebrew/bin",
-		"/usr/local/bin",
+		filepath.Join(home, ".local", "share", "fnm", "aliases", "default", "bin"),
 	}
+	if matches, err := filepath.Glob(filepath.Join(home, ".local", "share", "fnm", "node-versions", "*", "installation", "bin")); err == nil {
+		sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+		dirs = append(dirs, matches...)
+	}
+	if matches, err := filepath.Glob(filepath.Join(home, ".nvm", "versions", "node", "*", "bin")); err == nil {
+		sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+		dirs = append(dirs, matches...)
+	}
+	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+	return dirs
 }
 
 var (

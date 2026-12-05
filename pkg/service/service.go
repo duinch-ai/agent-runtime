@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,12 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"agent-runtime-go/pkg/bridge"
-	"agent-runtime-go/pkg/discovery"
-	"agent-runtime-go/pkg/drivers"
-	"agent-runtime-go/pkg/process"
-	"agent-runtime-go/pkg/session"
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/bridge"
+	"github.com/duinch-ai/agent-runtime/pkg/discovery"
+	"github.com/duinch-ai/agent-runtime/pkg/drivers"
+	"github.com/duinch-ai/agent-runtime/pkg/process"
+	"github.com/duinch-ai/agent-runtime/pkg/session"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 type CreateSessionRequest struct {
@@ -59,22 +60,31 @@ type registeredBridge struct {
 	handlers types.HttpBridgeHandlers
 }
 
+const modelsCacheTTL = 24 * time.Hour
+
 type cachedLimits struct {
 	limits  []types.AgentUsageLimit
 	checked time.Time
+}
+
+type cachedModels struct {
+	Models    []types.AgentModel `json:"models"`
+	CheckedAt time.Time          `json:"checkedAt"`
 }
 
 // AgentRuntimeService is the main entry point for managing local coding-agent CLIs.
 type AgentRuntimeService struct {
 	Host              types.ResolvedHostConfig
 	Settings          *discovery.AgentRuntimeSettingsStore
+	Profiles          *discovery.AgentProfileStore
 	root              string
+	modelsCachePath   string
 	externalBridgeURL func() string
 
 	mu           sync.Mutex
 	bridgeServer *bridge.LoopbackMcpBridgeServer
 	bridges      map[string]registeredBridge
-	modelsCache  map[types.AgentRuntimeID][]types.AgentModel
+	modelsCache  map[types.AgentRuntimeID]cachedModels
 	limitsCache  map[types.AgentRuntimeID]cachedLimits
 	authCache    map[types.AgentRuntimeID]types.AgentRuntimeAuthStatus
 }
@@ -87,10 +97,12 @@ func NewAgentRuntimeService(cfg types.AgentHostConfig, externalBridgeURL func() 
 	return &AgentRuntimeService{
 		Host:              resolved,
 		Settings:          discovery.NewAgentRuntimeSettingsStore(resolved.DataDirectory),
+		Profiles:          discovery.NewAgentProfileStore(resolved.DataDirectory),
 		root:              filepath.Join(resolved.DataDirectory, "agent-runtimes"),
+		modelsCachePath:   filepath.Join(resolved.DataDirectory, "models-cache.json"),
 		externalBridgeURL: externalBridgeURL,
 		bridges:           make(map[string]registeredBridge),
-		modelsCache:       make(map[types.AgentRuntimeID][]types.AgentModel),
+		modelsCache:       make(map[types.AgentRuntimeID]cachedModels),
 		limitsCache:       make(map[types.AgentRuntimeID]cachedLimits),
 		authCache:         make(map[types.AgentRuntimeID]types.AgentRuntimeAuthStatus),
 	}
@@ -100,6 +112,14 @@ func (s *AgentRuntimeService) Init() error {
 	if err := s.Settings.Load(); err != nil {
 		return err
 	}
+	if err := s.Profiles.Load(); err != nil {
+		return err
+	}
+	s.loadModelsCache()
+	if s.shouldAutoScanHost() {
+		s.Profiles.AutoScanAll()
+	}
+	_ = s.Profiles.SortAllOptimal()
 	process.RecoverAgentProcesses(filepath.Join(s.root, "processes"))
 	process.RecoverAgentDirectories(filepath.Join(s.root, "sessions"))
 	process.RecoverAgentDirectories(filepath.Join(s.root, "probes"))
@@ -149,11 +169,25 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 	if err != nil {
 		return types.AgentRuntimeStatus{}, err
 	}
+	if s.shouldAutoScanHost() {
+		s.Profiles.AutoScanAndLink(id)
+	}
+	activeProf := s.Profiles.ActiveProfile(id)
+	activeProfID := ""
+	activeProfLabel := ""
+	if activeProf != nil {
+		activeProfID = activeProf.ID
+		activeProfLabel = activeProf.Label
+	} else {
+		activeProfLabel = s.Profiles.SystemLabel(id)
+	}
 	status := types.AgentRuntimeStatus{
 		ID:                   id,
 		Name:                 def.Name,
 		Enabled:              settings.Enabled,
 		PermissionMode:       settings.PermissionMode,
+		ActiveProfileID:      activeProfID,
+		ActiveProfileLabel:   activeProfLabel,
 		TestedVersion:        def.TestedVersion,
 		ConfiguredBinaryPath: settings.BinaryPath,
 		Auth:                 types.AgentRuntimeAuth{Status: types.AuthUnknown, Billing: types.BillingUnknown},
@@ -176,6 +210,8 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 
 	var version string
 	var auth types.AgentRuntimeAuth
+	var agyLimits []types.AgentUsageLimit
+	var agyProbed bool
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -184,6 +220,31 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 	}()
 	go func() {
 		defer wg.Done()
+		if id == types.RuntimeAntigravity {
+			s.mu.Lock()
+			cachedAuth, hasAuth := s.authCache[id]
+			cachedLim, hasLim := s.limitsCache[id]
+			s.mu.Unlock()
+			if !recheck && hasAuth && hasLim {
+				billing := types.BillingUnknown
+				if cachedAuth == types.AuthSignedIn {
+					billing = types.BillingSubscription
+				}
+				auth = types.AgentRuntimeAuth{Status: cachedAuth, Billing: billing}
+				agyLimits = cachedLim.limits
+				agyProbed = true
+				return
+			}
+			auth, agyLimits = discovery.ProbeAntigravityUsage(probeCtx, bin.Path, env)
+			agyProbed = true
+			s.mu.Lock()
+			if auth.Status != types.AuthUnknown {
+				s.authCache[id] = auth.Status
+			}
+			s.limitsCache[id] = cachedLimits{limits: agyLimits, checked: time.Now()}
+			s.mu.Unlock()
+			return
+		}
 		auth = discovery.ProbeAuth(probeCtx, bin.Path, id, env)
 	}()
 	wg.Wait()
@@ -203,11 +264,21 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 		}
 		s.mu.Unlock()
 	}
+	if id == types.RuntimeAntigravity && auth.Account == "" {
+		if hc := discovery.HostCredentialInfo(id, s.Profiles.HomeDir); hc.Account != "" {
+			auth.Account = hc.Account
+		}
+	}
+	s.Profiles.SyncAuth(id, activeProfID, auth)
 	if auth.Status == types.AuthSignedOut {
+		loginCmd := discovery.ProfileLoginCommand(id, activeProf)
+		if loginCmd == "" {
+			loginCmd = def.LoginCommand
+		}
 		status.Diagnostics = append(status.Diagnostics, types.AgentRuntimeDiagnostic{
 			Code:    types.DiagSignedOut,
 			Message: def.Name + " is not signed in",
-			Command: def.LoginCommand,
+			Command: loginCmd,
 		})
 	}
 
@@ -216,9 +287,144 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 	status.BinarySource = bin.Source
 	status.Version = version
 	status.Auth = auth
-	status.Limits = s.getLimits(probeCtx, id, bin.Path, auth, env, recheck)
+	if agyProbed {
+		status.Limits = agyLimits
+	} else {
+		status.Limits = s.getLimits(probeCtx, id, bin.Path, auth, env, recheck)
+	}
+	if len(status.Limits) > 0 {
+		s.Profiles.SyncLimits(id, activeProfID, status.Limits)
+	}
 	status.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 	return status, nil
+}
+
+// ProbeAllProfileLimits refreshes usage limits for every signed-in profile of a runtime
+// without mutating the host symlink or active selection. Intended for on-demand refresh.
+func (s *AgentRuntimeService) ProbeAllProfileLimits(ctx context.Context, id types.AgentRuntimeID) {
+	if id != types.RuntimeClaudeCode && id != types.RuntimeCodex && id != types.RuntimeAntigravity {
+		return
+	}
+	settings := s.Settings.Get(id)
+	bin, err := discovery.ResolveBinary(id, settings.BinaryPath, false)
+	if err != nil || bin == nil {
+		return
+	}
+
+	profiles := s.Profiles.List(id)
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	// Antigravity reads credentials from the single active host keychain slot;
+	// only probe the currently active profile so inactive profiles keep their own last-known limits.
+	if id == types.RuntimeAntigravity {
+		activeID := s.Profiles.ActiveProfileID(id)
+		if activeID == "" {
+			activeID = types.SystemDefaultProfileID
+		}
+		env := s.buildEnv(id, bin.Path)
+		s.probeSingleProfileLimits(probeCtx, id, bin.Path, activeID, s.Profiles.ActiveProfile(id), env)
+
+		// For any signed-in Antigravity profile that has a vault snapshot but no cached limits yet,
+		// probe it once sequentially and immediately restore the active profile's keychain.
+		activeProf := s.Profiles.ActiveProfile(id)
+		var missing []types.AgentLoginProfile
+		for _, p := range profiles {
+			if p.ID != activeID && p.HasSnapshot && p.SnapshotDir != "" && len(p.Limits) == 0 {
+				missing = append(missing, p)
+			}
+		}
+		if len(missing) > 0 && activeProf != nil && activeProf.HasSnapshot && activeProf.SnapshotDir != "" {
+			for _, p := range missing {
+				if err := discovery.LinkProfileToHost(id, p.SnapshotDir, s.Profiles.HomeDir); err == nil {
+					pEnv := s.buildEnv(id, bin.Path)
+					mCtx, mCancel := context.WithTimeout(ctx, discovery.ProbeTimeout)
+					s.probeSingleProfileLimits(mCtx, id, bin.Path, p.ID, &p, pEnv)
+					mCancel()
+				}
+			}
+			_ = discovery.LinkProfileToHost(id, activeProf.SnapshotDir, s.Profiles.HomeDir)
+		}
+
+		if s.Profiles.SmartSortEnabled(id) {
+			_ = s.Profiles.SortOptimal(id)
+		}
+		return
+	}
+
+	var wg sync.WaitGroup
+
+	// Probe System Default when it is not vault-symlinked (e.g. Antigravity) or when no custom profiles exist.
+	if !discovery.SupportsHostVault(id) || len(profiles) == 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			env := s.buildEnvWithProfile(id, bin.Path, nil)
+			s.probeSingleProfileLimits(probeCtx, id, bin.Path, types.SystemDefaultProfileID, nil, env)
+		}()
+	}
+
+	for _, p := range profiles {
+		prof := p
+		if prof.AuthStatus == types.AuthSignedOut && !prof.HasSnapshot {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			env := s.buildEnvWithProfile(id, bin.Path, &prof)
+			if discovery.SupportsHostVault(id) && prof.HasSnapshot && prof.SnapshotDir != "" {
+				switch id {
+				case types.RuntimeClaudeCode:
+					env["CLAUDE_CONFIG_DIR"] = prof.SnapshotDir
+				case types.RuntimeCodex:
+					env["CODEX_HOME"] = prof.SnapshotDir
+				}
+			}
+			s.probeSingleProfileLimits(probeCtx, id, bin.Path, prof.ID, &prof, env)
+		}()
+	}
+	wg.Wait()
+	if s.Profiles.SmartSortEnabled(id) {
+		_ = s.Profiles.SortOptimal(id)
+	}
+}
+
+func (s *AgentRuntimeService) probeSingleProfileLimits(
+	ctx context.Context,
+	id types.AgentRuntimeID,
+	binaryPath string,
+	profileID string,
+	prof *types.AgentLoginProfile,
+	env map[string]string,
+) {
+	if id == types.RuntimeAntigravity {
+		auth, limits := discovery.ProbeAntigravityUsage(ctx, binaryPath, env)
+		if auth.Status != types.AuthUnknown {
+			s.Profiles.SyncAuth(id, profileID, auth)
+		}
+		if len(limits) > 0 {
+			s.Profiles.SyncLimits(id, profileID, limits)
+		}
+		return
+	}
+
+	dir := os.TempDir()
+	if folder, err := discovery.CreatePrivateFolder(filepath.Join(s.root, "probes"), string(id)+"-prof-limits"); err == nil {
+		dir = folder.Path
+		defer func() { _ = folder.Remove() }()
+	}
+	billing := types.BillingSubscription
+	if prof != nil && prof.Billing != "" && prof.Billing != types.BillingUnknown {
+		billing = prof.Billing
+	}
+	limits := discovery.ProbeLimits(ctx, binaryPath, id, types.AgentRuntimeAuth{
+		Status:  types.AuthSignedIn,
+		Billing: billing,
+	}, env, dir, s.Host)
+	if len(limits) > 0 {
+		s.Profiles.SyncLimits(id, profileID, limits)
+	}
 }
 
 func (s *AgentRuntimeService) getLimits(
@@ -229,12 +435,14 @@ func (s *AgentRuntimeService) getLimits(
 	env map[string]string,
 	recheck bool,
 ) []types.AgentUsageLimit {
-	if id != types.RuntimeClaudeCode && id != types.RuntimeCodex {
+	if id != types.RuntimeClaudeCode && id != types.RuntimeCodex && id != types.RuntimeAntigravity {
 		return nil
 	}
+	// On-demand usage polling only: return cached limits unless an explicit recheck/refresh is requested
+	// or no limits have been fetched yet for this session.
 	s.mu.Lock()
 	if !recheck {
-		if entry, ok := s.limitsCache[id]; ok && time.Since(entry.checked) < 60*time.Second {
+		if entry, ok := s.limitsCache[id]; ok {
 			s.mu.Unlock()
 			return entry.limits
 		}
@@ -286,8 +494,8 @@ func (s *AgentRuntimeService) GetModels(ctx context.Context, runtimeID types.Age
 		s.mu.Lock()
 		cached, ok := s.modelsCache[id]
 		s.mu.Unlock()
-		if !recheck && ok {
-			all = append(all, cached...)
+		if !recheck && ok && len(cached.Models) > 0 && time.Since(cached.CheckedAt) < modelsCacheTTL {
+			all = append(all, cached.Models...)
 			continue
 		}
 		bin, err := discovery.ResolveBinary(id, s.Settings.Get(id).BinaryPath, false)
@@ -305,16 +513,63 @@ func (s *AgentRuntimeService) GetModels(ctx context.Context, runtimeID types.Age
 			return nil, err
 		}
 		s.mu.Lock()
-		s.modelsCache[id] = probed.Models
+		s.modelsCache[id] = cachedModels{
+			Models:    probed.Models,
+			CheckedAt: time.Now().UTC(),
+		}
+		s.saveModelsCacheLocked()
+		var inferredAuth types.AgentRuntimeAuthStatus
 		if probed.SignedOut {
 			s.authCache[id] = types.AuthSignedOut
+			inferredAuth = types.AuthSignedOut
 		} else if len(probed.Models) > 0 {
 			s.authCache[id] = types.AuthSignedIn
+			inferredAuth = types.AuthSignedIn
 		}
 		s.mu.Unlock()
+		if inferredAuth != "" {
+			s.Profiles.SyncAuth(id, s.Profiles.ActiveProfileID(id), types.AgentRuntimeAuth{Status: inferredAuth})
+		}
 		all = append(all, probed.Models...)
 	}
 	return all, nil
+}
+
+func (s *AgentRuntimeService) loadModelsCache() {
+	if s.modelsCachePath == "" {
+		return
+	}
+	raw, err := os.ReadFile(s.modelsCachePath)
+	if err != nil {
+		return
+	}
+	var disk map[types.AgentRuntimeID]cachedModels
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, entry := range disk {
+		if len(entry.Models) > 0 && now.Sub(entry.CheckedAt) < modelsCacheTTL {
+			s.modelsCache[id] = entry
+		}
+	}
+}
+
+func (s *AgentRuntimeService) saveModelsCacheLocked() {
+	if s.modelsCachePath == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(s.modelsCachePath), 0o755)
+	raw, err := json.MarshalIndent(s.modelsCache, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := s.modelsCachePath + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err == nil {
+		_ = os.Rename(tmp, s.modelsCachePath)
+	}
 }
 
 func (s *AgentRuntimeService) CreateSession(req CreateSessionRequest) (*session.AgentSession, error) {
@@ -587,11 +842,206 @@ func (s *AgentRuntimeService) Close(ctx context.Context) error {
 	return nil
 }
 
+func (s *AgentRuntimeService) ListProfiles(rt types.AgentRuntimeID) []types.AgentLoginProfile {
+	return s.Profiles.List(rt)
+}
+
+func (s *AgentRuntimeService) CaptureProfile(ctx context.Context, rt types.AgentRuntimeID, req types.CaptureLoginProfileRequest) (types.AgentLoginProfile, bool, error) {
+	prof, created, err := s.Profiles.CaptureCurrent(rt, req)
+	if err != nil {
+		return types.AgentLoginProfile{}, false, err
+	}
+	if req.Activate {
+		s.invalidateRuntimeCaches(rt)
+	}
+	return prof, created, nil
+}
+
+func (s *AgentRuntimeService) CreateProfile(ctx context.Context, rt types.AgentRuntimeID, req types.CreateLoginProfileRequest) (types.AgentLoginProfile, error) {
+	prof, err := s.Profiles.Create(rt, req)
+	if err != nil {
+		return types.AgentLoginProfile{}, err
+	}
+	if req.Activate {
+		s.invalidateRuntimeCaches(rt)
+	}
+	return prof, nil
+}
+
+func (s *AgentRuntimeService) UpdateProfile(rt types.AgentRuntimeID, profileID string, req types.UpdateLoginProfileRequest) (types.AgentLoginProfile, error) {
+	prof, err := s.Profiles.Update(rt, profileID, req)
+	if err != nil {
+		return types.AgentLoginProfile{}, err
+	}
+	if s.Profiles.ActiveProfileID(rt) == profileID {
+		s.invalidateRuntimeCaches(rt)
+	}
+	return prof, nil
+}
+
+func (s *AgentRuntimeService) SwitchProfile(ctx context.Context, rt types.AgentRuntimeID, profileID string) (types.AgentRuntimeStatus, error) {
+	if _, err := s.Profiles.Switch(rt, profileID); err != nil {
+		return types.AgentRuntimeStatus{}, err
+	}
+	s.invalidateRuntimeCaches(rt)
+	return s.Status(ctx, rt, true)
+}
+
+func (s *AgentRuntimeService) SetAutoSwitch(ctx context.Context, rt types.AgentRuntimeID, enabled bool) (*types.AgentLoginProfile, error) {
+	if err := s.Profiles.SetAutoSwitch(rt, enabled); err != nil {
+		return nil, err
+	}
+	if enabled {
+		if switched, ok := s.Profiles.MaybeAutoSwitch(rt); ok {
+			s.invalidateRuntimeCaches(rt)
+			return switched, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *AgentRuntimeService) SetSmartSort(ctx context.Context, rt types.AgentRuntimeID, enabled bool) (*types.AgentLoginProfile, error) {
+	if err := s.Profiles.SetSmartSort(rt, enabled); err != nil {
+		return nil, err
+	}
+	if enabled && s.Profiles.AutoSwitchEnabled(rt) {
+		if switched, ok := s.Profiles.MaybeAutoSwitch(rt); ok {
+			s.invalidateRuntimeCaches(rt)
+			return switched, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *AgentRuntimeService) ReorderProfiles(rt types.AgentRuntimeID, orderedIDs []string) error {
+	if s.Profiles.SmartSortEnabled(rt) {
+		return fmt.Errorf("disable Smart sort before reordering manually")
+	}
+	return s.Profiles.Reorder(rt, orderedIDs)
+}
+
+func (s *AgentRuntimeService) LogoutProfile(ctx context.Context, rt types.AgentRuntimeID, profileID string) (types.AgentRuntimeStatus, error) {
+	if err := s.Profiles.Logout(rt, profileID); err != nil {
+		return types.AgentRuntimeStatus{}, err
+	}
+	s.invalidateRuntimeCaches(rt)
+	return s.Status(ctx, rt, true)
+}
+
+func (s *AgentRuntimeService) PrepareProfileLogin(rt types.AgentRuntimeID, profileID string) error {
+	if err := s.Profiles.PrepareLogin(rt, profileID); err != nil {
+		return err
+	}
+	s.invalidateRuntimeCaches(rt)
+	return nil
+}
+
+func (s *AgentRuntimeService) FinalizeProfileLogin(rt types.AgentRuntimeID, profileID string) {
+	s.Profiles.FinalizeLogin(rt, profileID, func() {
+		if rt != types.RuntimeAntigravity && rt != types.RuntimeClaudeCode && rt != types.RuntimeCodex {
+			return
+		}
+		settings := s.Settings.Get(rt)
+		bin, err := discovery.ResolveBinary(rt, settings.BinaryPath, false)
+		if err != nil || bin == nil {
+			return
+		}
+		probeCtx, cancel := context.WithTimeout(context.Background(), discovery.ProbeTimeout)
+		defer cancel()
+		prof, ok := s.Profiles.Get(rt, profileID)
+		var env map[string]string
+		if ok {
+			env = s.buildEnvWithProfile(rt, bin.Path, &prof)
+			if discovery.SupportsHostVault(rt) && prof.HasSnapshot && prof.SnapshotDir != "" {
+				switch rt {
+				case types.RuntimeClaudeCode:
+					env["CLAUDE_CONFIG_DIR"] = prof.SnapshotDir
+				case types.RuntimeCodex:
+					env["CODEX_HOME"] = prof.SnapshotDir
+				}
+			}
+		} else {
+			env = s.buildEnv(rt, bin.Path)
+		}
+		s.probeSingleProfileLimits(probeCtx, rt, bin.Path, profileID, &prof, env)
+	})
+	s.invalidateRuntimeCaches(rt)
+}
+
+func (s *AgentRuntimeService) shouldAutoScanHost() bool {
+	if s.Profiles.HomeDir != "" {
+		return true
+	}
+	tmpDir := filepath.Clean(os.TempDir())
+	dataDir := filepath.Clean(s.Host.DataDirectory)
+	if rel, err := filepath.Rel(tmpDir, dataDir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+func (s *AgentRuntimeService) DeleteProfile(ctx context.Context, rt types.AgentRuntimeID, profileID string) (types.AgentRuntimeStatus, error) {
+	wasActive := s.Profiles.ActiveProfileID(rt) == profileID
+	if err := s.Profiles.Delete(rt, profileID); err != nil {
+		return types.AgentRuntimeStatus{}, err
+	}
+	if wasActive {
+		s.invalidateRuntimeCaches(rt)
+	}
+	return s.Status(ctx, rt, wasActive)
+}
+
+func (s *AgentRuntimeService) LoginHistory(rt types.AgentRuntimeID, limit int) []types.AgentLoginHistoryEntry {
+	return s.Profiles.History(rt, limit)
+}
+
+func (s *AgentRuntimeService) ClearLoginHistory(rt types.AgentRuntimeID) error {
+	return s.Profiles.ClearHistory(rt)
+}
+
+func (s *AgentRuntimeService) ProfileLoginCommand(rt types.AgentRuntimeID, profileID string) string {
+	if profileID == "" || profileID == types.SystemDefaultProfileID {
+		return discovery.ProfileLoginCommand(rt, nil)
+	}
+	if prof, ok := s.Profiles.Get(rt, profileID); ok {
+		return discovery.ProfileLoginCommand(rt, &prof)
+	}
+	return discovery.ProfileLoginCommand(rt, nil)
+}
+
+func (s *AgentRuntimeService) BuildProfileEnv(rt types.AgentRuntimeID, binaryPath, profileID string) (map[string]string, error) {
+	var prof *types.AgentLoginProfile
+	if profileID != "" && profileID != types.SystemDefaultProfileID {
+		p, ok := s.Profiles.Get(rt, profileID)
+		if !ok {
+			return nil, fmt.Errorf("profile not found: %s", profileID)
+		}
+		prof = &p
+	}
+	return s.buildEnvWithProfile(rt, binaryPath, prof), nil
+}
+
+func (s *AgentRuntimeService) invalidateRuntimeCaches(rt types.AgentRuntimeID) {
+	s.mu.Lock()
+	delete(s.modelsCache, rt)
+	s.saveModelsCacheLocked()
+	delete(s.limitsCache, rt)
+	delete(s.authCache, rt)
+	s.mu.Unlock()
+}
+
 func (s *AgentRuntimeService) buildEnv(id types.AgentRuntimeID, binaryPath string) map[string]string {
+	return s.buildEnvWithProfile(id, binaryPath, s.Profiles.ActiveProfile(id))
+}
+
+func (s *AgentRuntimeService) buildEnvWithProfile(id types.AgentRuntimeID, binaryPath string, profile *types.AgentLoginProfile) map[string]string {
 	extra := map[string]string{}
 	if id == types.RuntimeClaudeCode {
 		extra["CLAUDE_CODE_ENTRYPOINT"] = s.Host.AppID
 		extra["CLAUDE_CODE_DISABLE_ARTIFACT"] = "1"
+	}
+	for k, v := range discovery.ProfileEnv(id, profile) {
+		extra[k] = v
 	}
 	return discovery.AgentEnvironment(
 		id,

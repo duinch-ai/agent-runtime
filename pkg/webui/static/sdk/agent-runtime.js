@@ -17,11 +17,13 @@
     constructor(baseUrl = "", options = {}) {
       this.baseUrl = String(baseUrl || "").replace(/\/+$/, "");
       this.token = options.token || "";
+      this.appId = options.appId || "";
     }
 
     _headers(extra = {}) {
       const h = { "Content-Type": "application/json", ...extra };
       if (this.token) h.Authorization = `Bearer ${this.token}`;
+      if (this.appId) h["X-Agent-App-ID"] = this.appId;
       return h;
     }
 
@@ -86,6 +88,83 @@
       });
     }
 
+    listProfiles(runtimeId, { refresh = false } = {}) {
+      const qs = refresh ? "?refresh=1" : "";
+      return this._json(`/api/runtimes/${encodeURIComponent(runtimeId)}/profiles${qs}`);
+    }
+
+    createProfile(runtimeId, { label, env, activate = false } = {}) {
+      return this._json(`/api/runtimes/${encodeURIComponent(runtimeId)}/profiles`, {
+        method: "POST",
+        body: JSON.stringify({ label, env, activate }),
+      });
+    }
+
+    captureProfile(runtimeId, { label = "", activate = true } = {}) {
+      return this._json(`/api/runtimes/${encodeURIComponent(runtimeId)}/profiles/capture`, {
+        method: "POST",
+        body: JSON.stringify({ label, activate }),
+      });
+    }
+
+    updateProfile(runtimeId, profileId, patch) {
+      return this._json(
+        `/api/runtimes/${encodeURIComponent(runtimeId)}/profiles/${encodeURIComponent(profileId)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(patch),
+        }
+      );
+    }
+
+    deleteProfile(runtimeId, profileId) {
+      return this._json(
+        `/api/runtimes/${encodeURIComponent(runtimeId)}/profiles/${encodeURIComponent(profileId)}`,
+        { method: "DELETE" }
+      );
+    }
+
+    switchProfile(runtimeId, profileId) {
+      return this._json(
+        `/api/runtimes/${encodeURIComponent(runtimeId)}/profiles/${encodeURIComponent(profileId)}/switch`,
+        { method: "POST" }
+      );
+    }
+
+    logoutProfile(runtimeId, profileId) {
+      return this._json(
+        `/api/runtimes/${encodeURIComponent(runtimeId)}/profiles/${encodeURIComponent(profileId)}/logout`,
+        { method: "POST" }
+      );
+    }
+
+    loginRuntime(runtimeId, { profileId = "" } = {}, onEvent, signal) {
+      return this._streamSSE(
+        `/api/runtimes/${encodeURIComponent(runtimeId)}/login`,
+        { profileId },
+        onEvent,
+        signal
+      );
+    }
+
+    sendLoginInput(loginId, input) {
+      return this._json(`/api/login/${encodeURIComponent(loginId)}/input`, {
+        method: "POST",
+        body: JSON.stringify({ input }),
+      });
+    }
+
+    getLoginHistory(runtimeId = "", limit = 50) {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (runtimeId) params.set("runtime", runtimeId);
+      return this._json(`/api/login-history?${params.toString()}`);
+    }
+
+    clearLoginHistory(runtimeId = "") {
+      const qs = runtimeId ? `?runtime=${encodeURIComponent(runtimeId)}` : "";
+      return this._json(`/api/login-history${qs}`, { method: "DELETE" });
+    }
+
     async _streamSSE(path, body, onEvent, signal) {
       const res = await fetch(`${this.baseUrl}${path}`, {
         method: "POST",
@@ -144,7 +223,7 @@
 
   class AgentRuntimeManagerElement extends HTMLElement {
     static get observedAttributes() {
-      return ["base-url", "token", "height"];
+      return ["base-url", "token", "app", "height"];
     }
 
     constructor() {
@@ -163,9 +242,11 @@
     _render() {
       const baseUrl = String(this.getAttribute("base-url") || "").replace(/\/+$/, "");
       const token = this.getAttribute("token") || "";
+      const app = this.getAttribute("app") || "";
       const height = this.getAttribute("height") || "620px";
       const params = new URLSearchParams({ embed: "1" });
       if (token) params.set("token", token);
+      if (app) params.set("app", app);
       const src = `${baseUrl}/?${params.toString()}`;
 
       this.shadowRoot.innerHTML = `

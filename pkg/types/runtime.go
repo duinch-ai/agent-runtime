@@ -157,9 +157,78 @@ type AgentRuntimeStatus struct {
 	TestedVersion        string                   `json:"testedVersion,omitempty"`
 	Auth                 AgentRuntimeAuth         `json:"auth"`
 	PermissionMode       AgentPermissionMode      `json:"permissionMode"`
+	ActiveProfileID      string                   `json:"activeProfileId,omitempty"`
+	ActiveProfileLabel   string                   `json:"activeProfileLabel,omitempty"`
 	Limits               []AgentUsageLimit        `json:"limits,omitempty"`
 	Diagnostics          []AgentRuntimeDiagnostic `json:"diagnostics"`
 	CheckedAt            string                   `json:"checkedAt,omitempty"`
+}
+
+const SystemDefaultProfileID = "default"
+
+type AgentLoginProfile struct {
+	ID           string                 `json:"id"`
+	Runtime      AgentRuntimeID         `json:"runtime"`
+	Label        string                 `json:"label"`
+	Account      string                 `json:"account,omitempty"`
+	Billing      AgentRuntimeBilling    `json:"billing,omitempty"`
+	AuthStatus   AgentRuntimeAuthStatus `json:"authStatus,omitempty"`
+	ConfigDir    string                 `json:"configDir,omitempty"`
+	SnapshotDir  string                 `json:"snapshotDir,omitempty"`
+	HasSnapshot     bool                   `json:"hasSnapshot,omitempty"`
+	Linked          bool                   `json:"linked,omitempty"`
+	Fingerprint     string                 `json:"fingerprint,omitempty"`
+	Limits          []AgentUsageLimit      `json:"limits,omitempty"`
+	LimitsCheckedAt string                 `json:"limitsCheckedAt,omitempty"`
+	Env             map[string]string      `json:"env,omitempty"`
+	EnvKeys      []string               `json:"envKeys,omitempty"`
+	LoginCommand string                 `json:"loginCommand,omitempty"`
+	Active       bool                   `json:"active,omitempty"`
+	CreatedAt    string                 `json:"createdAt"`
+	LastUsedAt   string                 `json:"lastUsedAt,omitempty"`
+	LastLoginAt  string                 `json:"lastLoginAt,omitempty"`
+}
+
+type CaptureLoginProfileRequest struct {
+	Label    string `json:"label,omitempty"`
+	Activate bool   `json:"activate,omitempty"`
+}
+
+type CreateLoginProfileRequest struct {
+	Runtime  AgentRuntimeID    `json:"runtime,omitempty"`
+	Label    string            `json:"label"`
+	Env      map[string]string `json:"env,omitempty"`
+	Activate bool              `json:"activate,omitempty"`
+}
+
+type UpdateLoginProfileRequest struct {
+	Label *string           `json:"label,omitempty"`
+	Env   map[string]string `json:"env,omitempty"`
+}
+
+type AgentLoginEventType string
+
+const (
+	LoginEventProfileCreated  AgentLoginEventType = "profile-created"
+	LoginEventProfileCaptured AgentLoginEventType = "profile-captured"
+	LoginEventProfileSwitched AgentLoginEventType = "profile-switched"
+	LoginEventProfileDeleted  AgentLoginEventType = "profile-deleted"
+	LoginEventSignedIn        AgentLoginEventType = "signed-in"
+	LoginEventSignedOut       AgentLoginEventType = "signed-out"
+	LoginEventLoginAttempt    AgentLoginEventType = "login-attempt"
+)
+
+type AgentLoginHistoryEntry struct {
+	ID          string                 `json:"id"`
+	Runtime     AgentRuntimeID         `json:"runtime"`
+	ProfileID   string                 `json:"profileId,omitempty"`
+	ProfileName string                 `json:"profileName,omitempty"`
+	Event       AgentLoginEventType    `json:"event"`
+	AuthStatus  AgentRuntimeAuthStatus `json:"authStatus,omitempty"`
+	Account     string                 `json:"account,omitempty"`
+	Billing     AgentRuntimeBilling    `json:"billing,omitempty"`
+	Timestamp   string                 `json:"timestamp"`
+	Note        string                 `json:"note,omitempty"`
 }
 
 type UpdateAgentRuntimeRequest struct {

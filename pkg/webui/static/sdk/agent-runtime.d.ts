@@ -43,9 +43,15 @@ export interface RuntimeView {
   };
   permissionMode: string;
   permissionModes: string[];
+  activeProfileId?: string;
+  activeProfileLabel?: string;
+  profilesCount: number;
+  profiles?: AgentLoginProfile[];
+  supportsVault: boolean;
   limits?: AgentUsageLimit[];
   diagnostics: AgentRuntimeDiagnostic[];
   loginCommand?: string;
+  effectiveLoginCommand?: string;
   installUrl?: string;
   installCommand?: string;
   updateCommand?: string;
@@ -73,6 +79,48 @@ export interface ModelSelection {
   reasoningLevel?: string;
 }
 
+export interface AgentLoginProfile {
+  id: string;
+  runtime: AgentRuntimeId;
+  label: string;
+  account?: string;
+  billing?: "subscription" | "api-key" | "provider" | "unknown";
+  authStatus?: "signed-in" | "signed-out" | "unknown";
+  configDir?: string;
+  hasSnapshot?: boolean;
+  linked?: boolean;
+  limits?: AgentUsageLimit[];
+  limitsCheckedAt?: string;
+  envKeys?: string[];
+  loginCommand?: string;
+  active?: boolean;
+  createdAt: string;
+  lastUsedAt?: string;
+  lastLoginAt?: string;
+}
+
+export type AgentLoginEventType =
+  | "profile-created"
+  | "profile-captured"
+  | "profile-switched"
+  | "profile-deleted"
+  | "signed-in"
+  | "signed-out"
+  | "login-attempt";
+
+export interface AgentLoginHistoryEntry {
+  id: string;
+  runtime: AgentRuntimeId;
+  profileId?: string;
+  profileName?: string;
+  event: AgentLoginEventType;
+  authStatus?: "signed-in" | "signed-out" | "unknown";
+  account?: string;
+  billing?: "subscription" | "api-key" | "provider" | "unknown";
+  timestamp: string;
+  note?: string;
+}
+
 export interface SidecarReadyPayload {
   url: string;
   token?: string;
@@ -85,11 +133,12 @@ export interface SidecarReadyPayload {
 export declare class AgentRuntimeClient {
   baseUrl: string;
   token: string;
-  constructor(baseUrl?: string, options?: { token?: string });
+  appId: string;
+  constructor(baseUrl?: string, options?: { token?: string; appId?: string });
   listRuntimes(recheck?: boolean): Promise<{
     runtimes: RuntimeView[];
     selection?: ModelSelection | null;
-    host: { appName: string; os: string; arch: string };
+    host: { appName: string; os: string; arch: string; scopedApp?: string; allowToggle: boolean };
   }>;
   updateRuntime(
     runtimeId: AgentRuntimeId,
@@ -119,6 +168,76 @@ export declare class AgentRuntimeClient {
     loginCommand?: string;
   }): Promise<RuntimeView>;
   unregisterAcpAgent(runtimeId: `agent.${string}`): Promise<{ removed: AgentRuntimeId }>;
+  listProfiles(
+    runtimeId: AgentRuntimeId,
+    options?: { refresh?: boolean },
+  ): Promise<{
+    runtime: AgentRuntimeId;
+    activeProfileId: string;
+    systemLabel?: string;
+    systemLimits?: AgentUsageLimit[];
+    supportsVault?: boolean;
+    systemLoginCommand?: string;
+    profiles: AgentLoginProfile[];
+  }>;
+  createProfile(
+    runtimeId: AgentRuntimeId,
+    options: { label: string; env?: Record<string, string>; activate?: boolean },
+  ): Promise<{
+    profile: AgentLoginProfile;
+    profiles: AgentLoginProfile[];
+    runtime?: RuntimeView | null;
+  }>;
+  captureProfile(
+    runtimeId: AgentRuntimeId,
+    options?: { label?: string; activate?: boolean },
+  ): Promise<{
+    profile: AgentLoginProfile;
+    created: boolean;
+    profiles: AgentLoginProfile[];
+    runtime?: RuntimeView | null;
+  }>;
+  updateProfile(
+    runtimeId: AgentRuntimeId,
+    profileId: string,
+    patch: { label?: string; env?: Record<string, string> },
+  ): Promise<{ profile: AgentLoginProfile; profiles: AgentLoginProfile[] }>;
+  deleteProfile(
+    runtimeId: AgentRuntimeId,
+    profileId: string,
+  ): Promise<{
+    removed: string;
+    profiles: AgentLoginProfile[];
+    runtime: RuntimeView;
+  }>;
+  switchProfile(
+    runtimeId: AgentRuntimeId,
+    profileId: string,
+  ): Promise<{
+    activeProfileId: string;
+    profiles: AgentLoginProfile[];
+    runtime: RuntimeView;
+  }>;
+  logoutProfile(
+    runtimeId: AgentRuntimeId,
+    profileId: string,
+  ): Promise<{
+    loggedOut: string;
+    profiles: AgentLoginProfile[];
+    runtime: RuntimeView;
+  }>;
+  loginRuntime(
+    runtimeId: AgentRuntimeId,
+    options?: { profileId?: string },
+    onEvent?: (event: string, data: unknown) => void,
+    signal?: AbortSignal,
+  ): Promise<void>;
+  sendLoginInput(loginId: string, input: string): Promise<{ sent: boolean }>;
+  getLoginHistory(
+    runtimeId?: AgentRuntimeId | "",
+    limit?: number,
+  ): Promise<{ history: AgentLoginHistoryEntry[] }>;
+  clearLoginHistory(runtimeId?: AgentRuntimeId | ""): Promise<{ cleared: boolean }>;
   installRuntime(
     runtimeId: AgentRuntimeId,
     action?: "install" | "update",

@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"agent-runtime-go/pkg/bridge"
-	"agent-runtime-go/pkg/discovery"
-	"agent-runtime-go/pkg/drivers"
-	"agent-runtime-go/pkg/service"
-	"agent-runtime-go/pkg/session"
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/bridge"
+	"github.com/duinch-ai/agent-runtime/pkg/discovery"
+	"github.com/duinch-ai/agent-runtime/pkg/drivers"
+	"github.com/duinch-ai/agent-runtime/pkg/service"
+	"github.com/duinch-ai/agent-runtime/pkg/session"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 func TestResolveHostConfigDefaults(t *testing.T) {

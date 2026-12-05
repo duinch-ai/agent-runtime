@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"agent-runtime-go/pkg/service"
-	"agent-runtime-go/pkg/types"
-	"agent-runtime-go/pkg/webui"
+	"github.com/duinch-ai/agent-runtime/pkg/service"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/webui"
 )
 
 func TestWebUIServesEmbeddedAssetsAndAPI(t *testing.T) {
@@ -38,7 +38,7 @@ func TestWebUIServesEmbeddedAssetsAndAPI(t *testing.T) {
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(buf.String(), "Coding agents on this computer") {
+	if resp.StatusCode != 200 || !strings.Contains(buf.String(), "Local Agent Runtimes") {
 		t.Fatalf("expected embedded index.html, got status=%d", resp.StatusCode)
 	}
 
@@ -61,9 +61,22 @@ func TestWebUIServesEmbeddedAssetsAndAPI(t *testing.T) {
 		}
 	}
 
-	// 3. Updates runtime enabled & permissionMode
+	// 3a. Standalone mode forbids toggling enabled
 	req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/runtimes/antigravity-cli",
-		bytes.NewBufferString(`{"enabled":true,"permissionMode":"auto"}`))
+		bytes.NewBufferString(`{"enabled":false}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 toggling enabled in standalone mode, got %d", resp.StatusCode)
+	}
+
+	// 3b. Updates permissionMode in standalone mode
+	req, _ = http.NewRequest(http.MethodPatch, ts.URL+"/api/runtimes/antigravity-cli",
+		bytes.NewBufferString(`{"permissionMode":"auto"}`))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
@@ -72,8 +85,48 @@ func TestWebUIServesEmbeddedAssetsAndAPI(t *testing.T) {
 	var updated webui.RuntimeView
 	_ = json.NewDecoder(resp.Body).Decode(&updated)
 	_ = resp.Body.Close()
-	if resp.StatusCode != 200 || !updated.Enabled || updated.PermissionMode != "auto" {
+	if resp.StatusCode != 200 || updated.PermissionMode != "auto" {
 		t.Fatalf("unexpected updated runtime: status=%d %+v", resp.StatusCode, updated)
+	}
+
+	// 3c. App-scoped toggle only affects the requesting app
+	req, _ = http.NewRequest(http.MethodPatch, ts.URL+"/api/runtimes/antigravity-cli",
+		bytes.NewBufferString(`{"enabled":false}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Agent-App-ID", "app-alpha")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var alphaUpdated webui.RuntimeView
+	_ = json.NewDecoder(resp.Body).Decode(&alphaUpdated)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || alphaUpdated.Enabled {
+		t.Fatalf("expected app-alpha disable to succeed, got status=%d enabled=%v", resp.StatusCode, alphaUpdated.Enabled)
+	}
+
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/runtimes", nil)
+	req.Header.Set("X-Agent-App-ID", "app-beta")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var betaList struct {
+		Runtimes []webui.RuntimeView `json:"runtimes"`
+		Host     struct {
+			ScopedApp   string `json:"scopedApp"`
+			AllowToggle bool   `json:"allowToggle"`
+		} `json:"host"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&betaList)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || !betaList.Host.AllowToggle || betaList.Host.ScopedApp != "app-beta" {
+		t.Fatalf("expected app-beta allowToggle=true, got %+v", betaList.Host)
+	}
+	for _, r := range betaList.Runtimes {
+		if r.ID == types.RuntimeAntigravity && r.Installed && !r.Enabled {
+			t.Fatalf("expected app-beta antigravity-cli to remain enabled despite app-alpha disabling it")
+		}
 	}
 
 	// 4. Rejects invalid permissionMode

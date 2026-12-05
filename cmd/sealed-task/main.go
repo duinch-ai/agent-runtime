@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"agent-runtime-go/pkg/service"
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/service"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 func main() {

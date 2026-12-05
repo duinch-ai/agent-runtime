@@ -18,9 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"agent-runtime-go/pkg/drivers"
-	"agent-runtime-go/pkg/process"
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/drivers"
+	"github.com/duinch-ai/agent-runtime/pkg/process"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 const (
@@ -229,21 +229,46 @@ func ProbeAuth(ctx context.Context, binaryPath string, id types.AgentRuntimeID, 
 		if codexNotLoggedRe.MatchString(text) {
 			return types.AgentRuntimeAuth{Status: types.AuthSignedOut, Billing: types.BillingUnknown}
 		}
+		account := ExtractCodexAccountFromEnv(env)
 		if codexChatGPTRe.MatchString(text) {
-			return types.AgentRuntimeAuth{Status: types.AuthSignedIn, Billing: types.BillingSubscription}
+			return types.AgentRuntimeAuth{Status: types.AuthSignedIn, Account: account, Billing: types.BillingSubscription}
 		}
 		if codexAPIKeyRe.MatchString(text) {
-			return types.AgentRuntimeAuth{Status: types.AuthSignedIn, Billing: types.BillingAPIKey}
+			return types.AgentRuntimeAuth{Status: types.AuthSignedIn, Account: account, Billing: types.BillingAPIKey}
 		}
-		return types.AgentRuntimeAuth{Status: types.AuthUnknown, Billing: types.BillingUnknown}
+		return types.AgentRuntimeAuth{Status: types.AuthUnknown, Account: account, Billing: types.BillingUnknown}
+
+	case types.RuntimeAntigravity:
+		return probeAntigravityAuth(ctx, binaryPath, env)
 
 	default:
 		def, ok := FindAgentRuntimeDefinition(id)
-		if id == types.RuntimeAntigravity || (ok && def.ACP != nil) {
+		if ok && def.ACP != nil {
 			return types.AgentRuntimeAuth{Status: types.AuthUnknown, Billing: types.BillingUnknown}
 		}
 		return types.AgentRuntimeAuth{Status: types.AuthUnknown, Billing: types.BillingProvider}
 	}
+}
+
+var agySignedOutRe = regexp.MustCompile(`(?i)not (?:logged|signed) in|unauthenticated|login required|authentication required|run .*--login`)
+
+func probeAntigravityAuth(ctx context.Context, binaryPath string, env map[string]string) types.AgentRuntimeAuth {
+	stdout, stderr, code := RunCLI(ctx, binaryPath, []string{"usage", "--json"}, env, "")
+	if code == 0 && strings.TrimSpace(stdout) != "" {
+		var parsed struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &parsed); err == nil && strings.EqualFold(parsed.Status, "SUCCESS") {
+			return types.AgentRuntimeAuth{
+				Status:  types.AuthSignedIn,
+				Billing: types.BillingSubscription,
+			}
+		}
+	}
+	if agySignedOutRe.MatchString(stdout + "\n" + stderr) {
+		return types.AgentRuntimeAuth{Status: types.AuthSignedOut, Billing: types.BillingUnknown}
+	}
+	return types.AgentRuntimeAuth{Status: types.AuthUnknown, Billing: types.BillingUnknown}
 }
 
 type ProbeModelsResult struct {

@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"agent-runtime-go/pkg/process"
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/process"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 type OpenCodeModel struct {

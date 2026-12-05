@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"agent-runtime-go/pkg/drivers"
-	"agent-runtime-go/pkg/process"
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/drivers"
+	"github.com/duinch-ai/agent-runtime/pkg/process"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 const limitsProbeTimeout = 8 * time.Second
@@ -44,6 +44,11 @@ func ProbeLimits(
 			return nil
 		}
 		return probeCodexLimits(probeCtx, binaryPath, env, privateDir, host)
+	case types.RuntimeAntigravity:
+		if auth.Status == types.AuthSignedOut {
+			return nil
+		}
+		return probeAntigravityLimits(probeCtx, binaryPath, env)
 	default:
 		return nil
 	}
@@ -116,6 +121,15 @@ func probeClaudeLimits(ctx context.Context, env map[string]string) []types.Agent
 func readClaudeOAuthToken(env map[string]string) string {
 	if tok := strings.TrimSpace(env["CLAUDE_CODE_OAUTH_TOKEN"]); tok != "" {
 		return tok
+	}
+	if cfgDir := strings.TrimSpace(env["CLAUDE_CONFIG_DIR"]); cfgDir != "" {
+		if raw, err := os.ReadFile(filepath.Join(cfgDir, ".credentials.json")); err == nil {
+			if tok := extractClaudeAccessToken(raw); tok != "" {
+				return tok
+			}
+		}
+		// Do not leak the host's default account token when probing an explicit profile config dir.
+		return ""
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		if raw, err := os.ReadFile(filepath.Join(home, ".claude", ".credentials.json")); err == nil {
@@ -219,6 +233,81 @@ func formatWindowLabel(mins int, fallback string) string {
 	default:
 		return fallback
 	}
+}
+
+// ProbeAntigravityUsage runs `agy usage --json` once and extracts both auth status and quota limits.
+func ProbeAntigravityUsage(ctx context.Context, binaryPath string, env map[string]string) (types.AgentRuntimeAuth, []types.AgentUsageLimit) {
+	stdout, stderr, code := RunCLI(ctx, binaryPath, []string{"usage", "--json"}, env, "")
+	if code != 0 || strings.TrimSpace(stdout) == "" {
+		if agySignedOutRe.MatchString(stdout + "\n" + stderr) {
+			return types.AgentRuntimeAuth{Status: types.AuthSignedOut, Billing: types.BillingUnknown}, nil
+		}
+		return types.AgentRuntimeAuth{Status: types.AuthUnknown, Billing: types.BillingUnknown}, nil
+	}
+	var payload struct {
+		Status  string `json:"status"`
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						ID                string  `json:"id"`
+						Name              string  `json:"name"`
+						Window            string  `json:"window"`
+						RemainingFraction float64 `json:"remaining_fraction"`
+						ResetTime         string  `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil || !strings.EqualFold(payload.Status, "SUCCESS") {
+		if agySignedOutRe.MatchString(stdout + "\n" + stderr) {
+			return types.AgentRuntimeAuth{Status: types.AuthSignedOut, Billing: types.BillingUnknown}, nil
+		}
+		return types.AgentRuntimeAuth{Status: types.AuthUnknown, Billing: types.BillingUnknown}, nil
+	}
+
+	var limits []types.AgentUsageLimit
+	for _, g := range payload.Command.Data.Groups {
+		prefix := ""
+		if strings.Contains(strings.ToLower(g.Name), "gemini") {
+			prefix = "Gemini "
+		} else if strings.Contains(strings.ToLower(g.Name), "claude") {
+			prefix = "3P "
+		}
+		for _, b := range g.Buckets {
+			winLabel := b.Window
+			winMins := 0
+			switch strings.ToLower(b.Window) {
+			case "5h":
+				winLabel = "5h"
+				winMins = 300
+			case "weekly":
+				winLabel = "7d"
+				winMins = 10080
+			}
+			lim := types.AgentUsageLimit{
+				ID:            b.ID,
+				Label:         strings.TrimSpace(prefix + winLabel),
+				UsedPercent:   clampPercent((1.0 - b.RemainingFraction) * 100.0),
+				WindowMinutes: winMins,
+			}
+			if ts, err := time.Parse(time.RFC3339, b.ResetTime); err == nil && ts.Year() > 1971 {
+				lim.ResetsAt = ts.Unix()
+			}
+			limits = append(limits, lim)
+		}
+	}
+	return types.AgentRuntimeAuth{
+		Status:  types.AuthSignedIn,
+		Billing: types.BillingSubscription,
+	}, limits
+}
+
+func probeAntigravityLimits(ctx context.Context, binaryPath string, env map[string]string) []types.AgentUsageLimit {
+	_, limits := ProbeAntigravityUsage(ctx, binaryPath, env)
+	return limits
 }
 
 func clampPercent(v float64) float64 {

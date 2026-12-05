@@ -1,6 +1,7 @@
 (() => {
   const urlParams = new URLSearchParams(window.location.search);
   const authToken = urlParams.get("token") || "";
+  const scopedAppId = urlParams.get("app") || "";
   if (urlParams.get("embed") === "1") {
     document.body.classList.add("embed");
   }
@@ -11,18 +12,193 @@
   }
 
   function authHeaders(extra = {}) {
-    return authToken
-      ? { Authorization: `Bearer ${authToken}`, ...extra }
-      : { ...extra };
+    const headers = { ...extra };
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    if (scopedAppId) headers["X-Agent-App-ID"] = scopedAppId;
+    return headers;
+  }
+
+  const I18N = {
+    en: {
+      pageTitle: "Local Agent Runtimes",
+      pageSubtitle: "Manage installed CLI runtimes, accounts, and usage limits.",
+      scanningRuntimes: "Scanning installed agent runtimes…",
+      checkingAgents: "Checking runtimes… ({done}/{total})",
+      customAcpTitle: "Custom ACP runtimes",
+      customAcpSub: "Register any ACP-compatible CLI runtime.",
+      addRuntime: "Add runtime",
+      notInstalled: "Not installed",
+      installed: "Installed",
+      tabOverview: "Overview",
+      tabAccounts: "Accounts",
+      tabModels: "Models",
+      tabConfig: "Config",
+      tabQuickTest: "Quick Test",
+      envStatus: "Environment & Status",
+      recheck: "Recheck",
+      install: "Install",
+      update: "Update",
+      status: "Status",
+      account: "Account",
+      usage: "Usage",
+      more: "More",
+      less: "Less",
+      version: "Version",
+      binaryPath: "Binary path",
+      loginCommand: "Login command",
+      signedIn: "Signed in",
+      signedOut: "Signed out",
+      notVerified: "Not verified (load models to check)",
+      listAccount: "List account",
+      history: "History",
+      smartSort: "Smart sort",
+      autoSwitch: "Auto switch",
+      use: "Use",
+      active: "Active",
+      signIn: "Sign in",
+      reSignIn: "Re-sign in",
+      rename: "Rename",
+      delete: "Delete",
+      save: "Save",
+      cancel: "Cancel",
+      verify: "Verify",
+      clear: "Clear",
+      add: "Add",
+      addAccount: "Add account",
+      accountLabel: "Account label",
+      switchImmediate: "Switch to this account immediately",
+      saveCurrent: "Save current",
+      lastActive: "Last active",
+      noHistory: "No login history yet.",
+      availableModels: "Available Models ({count})",
+      refresh: "Refresh",
+      refreshing: "Refreshing…",
+      loading: "Loading…",
+      back: "Back",
+      openSignIn: "Open ↗",
+      pasteTokenPlaceholder: "Paste code or callback URL…",
+    },
+    vi: {
+      pageTitle: "Quản lý Agent Runtime",
+      pageSubtitle: "Quản lý CLI agent, tài khoản và hạn mức sử dụng trên máy.",
+      scanningRuntimes: "Đang quét các agent runtime đã cài…",
+      checkingAgents: "Đang kiểm tra… ({done}/{total})",
+      customAcpTitle: "ACP runtime tuỳ chỉnh",
+      customAcpSub: "Đăng ký thêm bất kỳ CLI nào hỗ trợ chuẩn ACP.",
+      addRuntime: "Thêm runtime",
+      notInstalled: "Chưa cài đặt",
+      installed: "Đã cài đặt",
+      tabOverview: "Tổng quan",
+      tabAccounts: "Tài khoản",
+      tabModels: "Models",
+      tabConfig: "Cấu hình",
+      tabQuickTest: "Chạy thử",
+      envStatus: "Trạng thái & Môi trường",
+      recheck: "Kiểm tra lại",
+      install: "Cài đặt",
+      update: "Cập nhật",
+      status: "Trạng thái",
+      account: "Tài khoản",
+      usage: "Hạn mức",
+      more: "Chi tiết",
+      less: "Thu gọn",
+      version: "Phiên bản",
+      binaryPath: "Đường dẫn CLI",
+      loginCommand: "Lệnh đăng nhập",
+      signedIn: "Đã đăng nhập",
+      signedOut: "Chưa đăng nhập",
+      notVerified: "Chưa xác thực (tải model để kiểm tra)",
+      listAccount: "Danh sách",
+      history: "Lịch sử",
+      smartSort: "Tự sắp xếp",
+      autoSwitch: "Tự chuyển acc",
+      use: "Dùng",
+      active: "Đang dùng",
+      signIn: "Đăng nhập",
+      reSignIn: "Đăng nhập lại",
+      rename: "Đổi tên",
+      delete: "Xoá",
+      save: "Lưu",
+      cancel: "Huỷ",
+      verify: "Xác nhận",
+      clear: "Xoá lịch sử",
+      add: "Thêm",
+      addAccount: "Thêm tài khoản",
+      accountLabel: "Tên tài khoản",
+      switchImmediate: "Chuyển sang tài khoản này ngay",
+      saveCurrent: "Lưu acc hiện tại",
+      lastActive: "Hoạt động gần nhất",
+      noHistory: "Chưa có lịch sử đăng nhập.",
+      availableModels: "Danh sách Model ({count})",
+      refresh: "Làm mới",
+      refreshing: "Đang tải…",
+      loading: "Đang tải…",
+      back: "Quay lại",
+      openSignIn: "Mở link ↗",
+      pasteTokenPlaceholder: "Dán mã xác thực hoặc callback URL…",
+    },
+  };
+
+  function detectInitialLang() {
+    const q = urlParams.get("lang");
+    if (q === "vi" || q === "en") return q;
+    const saved = localStorage.getItem("agent-runtime-lang");
+    if (saved === "vi" || saved === "en") return saved;
+    return (navigator.language || "").toLowerCase().startsWith("vi") ? "vi" : "en";
+  }
+
+  function t(key, vars = null) {
+    const dict = I18N[state.lang] || I18N.en;
+    let text = dict[key] ?? I18N.en[key] ?? key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        text = text.replace(`{${k}}`, String(v));
+      }
+    }
+    return text;
+  }
+
+  function applyStaticI18n() {
+    const titleEl = document.getElementById("page-title");
+    const subEl = document.getElementById("page-subtitle");
+    const langBtn = document.getElementById("lang-toggle-btn");
+    if (titleEl) titleEl.textContent = t("pageTitle");
+    if (subEl) subEl.textContent = t("pageSubtitle");
+    if (langBtn) langBtn.textContent = state.lang.toUpperCase();
+    document.title = t("pageTitle");
+  }
+
+  function setLang(next) {
+    state.lang = next === "vi" ? "vi" : "en";
+    localStorage.setItem("agent-runtime-lang", state.lang);
+    applyStaticI18n();
+    if (state.selectedId) renderDetail();
+    else renderList();
   }
 
   const state = {
+    lang: detectInitialLang(),
     runtimes: [],
+    runtimeOrder: [],
+    loadingRuntimes: false,
+    activeLoadAbort: null,
     selectedId: null,
     selection: null,
+    allowToggle: Boolean(scopedAppId),
+    scopedApp: scopedAppId,
     modelsByRuntime: new Map(),
+    profilesByRuntime: new Map(),
+    historyByRuntime: new Map(),
     loadingModels: new Set(),
+    showAddProfile: false,
+    editingProfileId: null,
+    openMenuProfileId: null,
+    loginProfileId: null,
+    detailTab: "overview",
+    accountsSubTab: "list",
     activeTestAbort: null,
+    activeLoginAbort: null,
+    activeLoginId: null,
   };
 
   const pickerEl = document.querySelector("agent-model-picker");
@@ -114,31 +290,23 @@
     if (!rt.installed) {
       return { text: "Not installed", warn: true };
     }
+    const ver = rt.version ? `v${rt.version}` : "Installed";
     if (hasDiagnostic(rt, "runtime-incompatible")) {
-      return {
-        text: `${rt.version ? `v${rt.version} · ` : ""}CLI incompatible`,
-        warn: true,
-      };
+      return { text: `${ver} · Incompatible`, warn: true };
     }
     if (hasDiagnostic(rt, "signed-out")) {
-      return {
-        text: `${rt.version ? `v${rt.version} · ` : ""}Signed out`,
-        warn: true,
-      };
+      return { text: `${ver} · Signed out`, warn: true };
     }
     return {
-      text: rt.version ? `Installed · v${rt.version}` : "Installed",
+      text: ver,
       warn: false,
     };
   }
 
   function statusBadges(rt) {
     const badges = [];
-    if (rt.isDefault) {
-      badges.push(`<span class="pill">Default</span>`);
-    }
     if (rt.updateAvailable) {
-      badges.push(`<span class="pill">Update available</span>`);
+      badges.push(`<span class="pill">Update</span>`);
     }
     if (hasDiagnostic(rt, "signed-out")) {
       badges.push(`<span class="pill pill-warn">Signed out</span>`);
@@ -149,30 +317,182 @@
     return badges.join("");
   }
 
-  function renderLimits(limits) {
+  function formatResetTime(resetsAt) {
+    if (!resetsAt || resetsAt <= 0) return { short: "", full: "" };
+    const d = new Date(resetsAt * 1000);
+    if (Number.isNaN(d.getTime())) return { short: "", full: "" };
+    const now = new Date();
+    const diffSec = Math.floor((d.getTime() - now.getTime()) / 1000);
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+
+    const full = d.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    if (diffSec <= 0) {
+      return { short: "refreshed", full: `Refreshed at ${full} (refresh to update)` };
+    }
+    const timeStr = d.toLocaleTimeString(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    if (sameDay) {
+      const hrs = Math.floor(diffSec / 3600);
+      const mins = Math.max(1, Math.floor((diffSec % 3600) / 60));
+      const rel = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+      return { short: `resets ${timeStr}`, full: `Resets at ${full} (in ${rel})` };
+    }
+    return { short: `resets ${full}`, full: `Resets at ${full}` };
+  }
+
+  // A window whose reset time has passed has refilled, even if the cached probe predates the reset.
+  function limitExpired(l) {
+    return Boolean(l.resetsAt && l.resetsAt > 0 && l.resetsAt * 1000 <= Date.now());
+  }
+
+  function limitPct(l) {
+    if (limitExpired(l)) return 0;
+    return Math.max(0, Math.min(100, Math.round(l.usedPercent || 0)));
+  }
+
+  function renderLimits(limits, { showReset = false } = {}) {
     if (!limits || !limits.length) return "";
     return `<div class="limits-stack">
       ${limits
         .slice(0, 2)
         .map((l) => {
-          const pct = Math.max(0, Math.min(100, Math.round(l.usedPercent || 0)));
+          const pct = limitPct(l);
           const label = l.label || l.id || "Limit";
-          return `<div class="limit-item">
+          const reset = formatResetTime(l.resetsAt);
+          const resetHtml =
+            showReset && reset.short
+              ? `<span class="limit-reset" title="${esc(reset.full)}">· ${esc(reset.short)}</span>`
+              : "";
+          return `<div class="limit-item ${showReset ? "with-reset" : ""}" ${reset.full ? `title="${esc(reset.full)}"` : ""}>
             <span>${esc(label)}</span>
-            <div class="limit-bar"><div class="limit-fill ${pct >= 75 ? "high" : ""}" style="width:${pct}%"></div></div>
+            <div class="limit-bar"><div class="limit-fill ${fanToneClass(pct)}" style="width:${pct}%"></div></div>
             <span class="limit-pct">${pct}%</span>
+            ${resetHtml}
           </div>`;
         })
         .join("")}
     </div>`;
   }
 
+  function shortLimitTag(l) {
+    const raw = `${l.label || ""} ${l.id || ""}`.toLowerCase();
+    if (raw.includes("5h") || raw.includes("five_hour") || raw.includes("5-hour") || (l.windowMinutes && l.windowMinutes <= 360)) {
+      return "5h";
+    }
+    if (raw.includes("7d") || raw.includes("week") || raw.includes("seven_day") || (l.windowMinutes && l.windowMinutes >= 1440 && l.windowMinutes <= 10800)) {
+      return "7d";
+    }
+    if (raw.includes("month") || (l.windowMinutes && l.windowMinutes > 10800)) {
+      return "30d";
+    }
+    return (l.label || l.id || "").slice(0, 4);
+  }
+
+  function fanToneClass(pct) {
+    if (pct >= 95) return "crit";
+    if (pct >= 75) return "high";
+    return "ok";
+  }
+
+  function renderUsageFan(limits) {
+    if (!limits || !limits.length) return `<div class="row-usage-empty">—</div>`;
+    const active = limits.slice(0, 2);
+
+    const tooltip = active
+      .map((l) => {
+        const pct = limitPct(l);
+        const reset = formatResetTime(l.resetsAt);
+        return `${l.label || l.id}: ${pct}%${reset.short ? ` (${reset.short})` : ""}`;
+      })
+      .join("\n");
+
+    if (active.length === 1) {
+      const l = active[0];
+      const pct = limitPct(l);
+      const tag = shortLimitTag(l);
+      const fullLen = 72.26; // pi * 23
+      const filled = ((pct / 100) * fullLen).toFixed(2);
+      const tone = fanToneClass(pct);
+      return `<div class="usage-fan" title="${esc(tooltip)}">
+        <svg class="usage-fan-svg" viewBox="0 0 64 36" width="60" height="32" aria-hidden="true">
+          <path class="fan-track" d="M 9 30 A 23 23 0 0 1 55 30" />
+          ${pct > 0 ? `<path class="fan-fill ${tone}" d="M 9 30 A 23 23 0 0 1 55 30" stroke-dasharray="${filled} ${fullLen}" />` : ""}
+        </svg>
+        <div class="usage-fan-labels single">
+          <span class="fan-val"><strong>${pct}%</strong><em>${esc(tag)}</em></span>
+        </div>
+      </div>`;
+    }
+
+    // Two-half fan: left half = 7d / longer window, right half = 5h / shorter window
+    const isLong = (l) => {
+      const raw = `${l.label || ""} ${l.id || ""}`.toLowerCase();
+      return (l.windowMinutes && l.windowMinutes >= 1440) || raw.includes("7d") || raw.includes("week") || raw.includes("month");
+    };
+    let left = active[0];
+    let right = active[1];
+    if (!isLong(left) && isLong(right)) {
+      left = active[1];
+      right = active[0];
+    }
+
+    const leftPct = limitPct(left);
+    const rightPct = limitPct(right);
+    const leftTag = shortLimitTag(left);
+    const rightTag = shortLimitTag(right);
+    const halfLen = 31.31; // 78 deg arc at r=23, leaving a clean top gap even with round linecaps
+    const leftFilled = ((leftPct / 100) * halfLen).toFixed(2);
+    const rightFilled = ((rightPct / 100) * halfLen).toFixed(2);
+
+    return `<div class="usage-fan" title="${esc(tooltip)}">
+      <svg class="usage-fan-svg" viewBox="0 0 64 36" width="60" height="32" aria-hidden="true">
+        <path class="fan-track" d="M 9 30 A 23 23 0 0 1 27.22 7.5" />
+        ${leftPct > 0 ? `<path class="fan-fill ${fanToneClass(leftPct)}" d="M 9 30 A 23 23 0 0 1 27.22 7.5" stroke-dasharray="${leftFilled} ${halfLen}" />` : ""}
+        <path class="fan-track" d="M 55 30 A 23 23 0 0 0 36.78 7.5" />
+        ${rightPct > 0 ? `<path class="fan-fill ${fanToneClass(rightPct)}" d="M 55 30 A 23 23 0 0 0 36.78 7.5" stroke-dasharray="${rightFilled} ${halfLen}" />` : ""}
+      </svg>
+      <div class="usage-fan-labels">
+        <span class="fan-val"><strong>${leftPct}%</strong><em>${esc(leftTag)}</em></span>
+        <span class="fan-val"><strong>${rightPct}%</strong><em>${esc(rightTag)}</em></span>
+      </div>
+    </div>`;
+  }
+
   function renderList() {
-    const rows = state.runtimes.map((rt) => {
+    const availabilityRank = (rt) => {
+      if (!rt.installed) return 2;
+      if (hasDiagnostic(rt, "runtime-incompatible")) return 1;
+      return 0;
+    };
+    const sortedRuntimes = [...state.runtimes].sort((a, b) => {
+      const rankDiff = availabilityRank(a) - availabilityRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return String(a.name || a.id).localeCompare(String(b.name || b.id), undefined, { sensitivity: "base" });
+    });
+    const rows = sortedRuntimes.map((rt) => {
       const sub = statusSubtitle(rt);
       const incompatible = hasDiagnostic(rt, "runtime-incompatible");
       const canToggle = rt.installed && !incompatible;
-      return `<div class="runtime-row" role="listitem" data-runtime-id="${esc(rt.id)}">
+      const isSignedIn = rt.installed && !hasDiagnostic(rt, "signed-out") && rt.auth?.status !== "signed-out";
+      const accountLabel = isSignedIn ? (rt.activeProfileLabel || rt.auth?.account || "") : "";
+      const toggleHtml = state.allowToggle
+        ? `<label class="switch" title="${canToggle ? "Enable or disable runtime for this app" : "Runtime unavailable"}" data-no-nav="1">
+            <input type="checkbox" data-toggle-id="${esc(rt.id)}" ${rt.enabled ? "checked" : ""} ${canToggle ? "" : "disabled"} />
+            <span class="slider"></span>
+          </label>`
+        : "";
+      return `<div class="runtime-row ${state.allowToggle ? "" : "no-toggle"}" role="listitem" data-runtime-id="${esc(rt.id)}">
         <div class="row-left">
           <div class="brand-icon">${brandIcon(rt.id)}</div>
           <div class="row-info">
@@ -183,12 +503,10 @@
             <div class="row-subtitle ${sub.warn ? "warn" : ""}">${esc(sub.text)}</div>
           </div>
         </div>
-        <div class="row-right">
-          ${renderLimits(rt.limits)}
-          <label class="switch" title="${canToggle ? "Enable or disable runtime" : "Runtime unavailable"}" data-no-nav="1">
-            <input type="checkbox" data-toggle-id="${esc(rt.id)}" ${rt.enabled ? "checked" : ""} ${canToggle ? "" : "disabled"} />
-            <span class="slider"></span>
-          </label>
+        <div class="row-account" title="${esc(accountLabel)}">${accountLabel ? esc(accountLabel) : `<span class="row-account-empty">—</span>`}</div>
+        <div class="row-usage">${isSignedIn ? renderUsageFan(rt.limits) : `<div class="row-usage-empty">—</div>`}</div>
+        <div class="row-controls">
+          ${toggleHtml}
           <span class="chevron" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="9 18 15 12 9 6" />
@@ -198,18 +516,26 @@
       </div>`;
     });
 
+    if (state.loadingRuntimes && state.runtimeOrder.length > state.runtimes.length) {
+      const done = state.runtimes.length;
+      const total = state.runtimeOrder.length;
+      rows.push(`<div class="runtime-row footer-row scanning-row" role="listitem">
+        <div class="row-subtitle">${esc(t("checkingAgents", { done, total }))}</div>
+      </div>`);
+    }
+
     rows.push(`<div class="runtime-row footer-row" role="listitem">
       <div class="row-left">
         <div class="brand-icon">${brandIcon("acp-plugin")}</div>
         <div class="row-info">
           <div class="row-title-line">
-            <span class="row-title">More coding agents</span>
+            <span class="row-title">${esc(t("customAcpTitle"))}</span>
           </div>
-          <div class="row-subtitle">Plugins can add other ACP agents.</div>
+          <div class="row-subtitle">${esc(t("customAcpSub"))}</div>
         </div>
       </div>
-      <div class="row-right">
-        <button id="open-acp-btn" class="btn btn-secondary" type="button">Add ACP agent</button>
+      <div class="row-controls">
+        <button id="open-acp-btn" class="btn btn-secondary" type="button">${esc(t("addRuntime"))}</button>
       </div>
     </div>`);
 
@@ -246,40 +572,121 @@
     return state.runtimes.find((r) => r.id === id);
   }
 
-  function openDetail(id) {
+  function readNavHash() {
+    const raw = (window.location.hash || "").replace(/^#\/?/, "");
+    if (!raw) return { id: null, tab: "overview" };
+    const [idPart, tabPart] = raw.split("/");
+    return {
+      id: idPart ? decodeURIComponent(idPart) : null,
+      tab: tabPart ? decodeURIComponent(tabPart) : "overview",
+    };
+  }
+
+  function writeNavHash(id, tab) {
+    const nextHash = id
+      ? `#${encodeURIComponent(id)}${tab && tab !== "overview" ? `/${encodeURIComponent(tab)}` : ""}`
+      : "";
+    if (nextHash) {
+      if (window.location.hash !== nextHash) {
+        history.replaceState(null, "", nextHash);
+      }
+    } else if (window.location.hash) {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }
+
+  function openDetail(id, initialTab = "overview") {
     state.selectedId = id;
+    state.showAddProfile = false;
+    state.editingProfileId = null;
+    state.openMenuProfileId = null;
+    state.loginProfileId = null;
+    state.detailTab = initialTab || "overview";
+    writeNavHash(id, state.detailTab);
     listView.classList.add("hidden");
     detailView.classList.remove("hidden");
     renderDetail();
+    loadProfilesAndHistory(id, true);
+    const rt = findRuntime(id);
+    if (rt && rt.installed && !hasDiagnostic(rt, "runtime-incompatible") && rt.auth?.status === "signed-in") {
+      if (!state.modelsByRuntime.has(id) && !state.loadingModels.has(id)) {
+        loadModels(id, false);
+      }
+    }
   }
 
   function closeDetail() {
     stopActiveTest();
+    stopActiveLogin();
     state.selectedId = null;
+    state.showAddProfile = false;
+    state.editingProfileId = null;
+    state.openMenuProfileId = null;
+    state.loginProfileId = null;
+    state.detailTab = "overview";
+    writeNavHash(null, "overview");
     detailView.classList.add("hidden");
     listView.classList.remove("hidden");
     renderList();
   }
 
+  function formatTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function eventBadge(ev) {
+    switch (ev) {
+      case "signed-in":
+        return `<span class="pill pill-success">Signed in</span>`;
+      case "signed-out":
+        return `<span class="pill pill-warn">Signed out</span>`;
+      case "profile-switched":
+        return `<span class="pill">Switched</span>`;
+      case "profile-created":
+        return `<span class="pill">Created</span>`;
+      case "profile-captured":
+        return `<span class="pill pill-success">Saved</span>`;
+      case "profile-deleted":
+        return `<span class="pill pill-danger">Deleted</span>`;
+      case "login-attempt":
+        return `<span class="pill">Login</span>`;
+      default:
+        return `<span class="pill">${esc(ev)}</span>`;
+    }
+  }
+
   function renderAuthValue(auth) {
     const status = auth?.status || "unknown";
-    let badge = `<span class="row-subtitle">Not verified (load models to check)</span>`;
+    let badge = `<span class="row-subtitle">${esc(t("notVerified"))}</span>`;
     if (status === "signed-in") {
-      badge = `<span class="pill pill-success">Signed in</span>`;
+      badge = `<span class="pill pill-success">${esc(t("signedIn"))}</span>`;
     } else if (status === "signed-out") {
-      badge = `<span class="pill pill-warn">Signed out</span>`;
+      badge = `<span class="pill pill-warn">${esc(t("signedOut"))}</span>`;
     }
-    const account = auth?.account ? ` <span>· ${esc(auth.account)}</span>` : "";
+    const account = auth?.account ? `<span>${esc(auth.account)}</span> ` : "";
     const billing =
       auth?.billing && auth.billing !== "unknown"
         ? ` <span class="pill">${esc(auth.billing)}</span>`
         : "";
-    return `${badge}${account}${billing}`;
+    return `${account}${badge}${billing}`;
   }
 
   function renderDetail() {
     const rt = findRuntime(state.selectedId);
     if (!rt) {
+      if (state.loadingRuntimes) {
+        detailView.innerHTML = `<button class="back-btn" id="detail-back-btn" type="button">← Back</button><div class="section-card"><div class="loading-row">Loading…</div></div>`;
+        document.getElementById("detail-back-btn")?.addEventListener("click", closeDetail);
+        return;
+      }
       closeDetail();
       return;
     }
@@ -287,6 +694,7 @@
     const isLoadingModels = state.loadingModels.has(rt.id);
     const incompatible = hasDiagnostic(rt, "runtime-incompatible");
     const canToggle = rt.installed && !incompatible;
+    const isSignedIn = rt.installed && !incompatible && rt.auth?.status === "signed-in";
 
     const canInstall = !rt.installed && Boolean(rt.installCommand);
     const canUpdate = rt.installed && Boolean(rt.updateCommand);
@@ -310,10 +718,22 @@
           ? `<a class="btn btn-secondary btn-sm" href="${esc(rt.installUrl)}" target="_blank" rel="noreferrer">Install guide</a>`
           : "";
 
+    const isAutoModel = !rt.defaultModel;
+    const autoModelRow = `<div class="model-item ${isAutoModel ? "selected" : ""}" data-select-model="" data-default-level="">
+      <div>
+        <div class="model-name">${isAutoModel ? `<span style="color:var(--accent)">✓</span>` : ""}Auto</div>
+        <div class="model-id">Use CLI default model</div>
+      </div>
+      <div class="chip-row">
+        ${isAutoModel ? `<span class="pill pill-success">Active</span>` : ""}
+      </div>
+    </div>`;
+
     const modelsHtml = isLoadingModels
       ? `<div class="row-subtitle">Probing models from ${esc(rt.name)}…</div>`
       : models.length
         ? `<div class="model-list">
+            ${autoModelRow}
             ${models
               .map((m) => {
                 const isSelected = rt.defaultModel === m.id;
@@ -336,7 +756,7 @@
               })
               .join("")}
           </div>`
-        : `<div class="row-subtitle">No models loaded yet. Click <strong>Load models</strong> to probe this CLI.</div>`;
+        : `<div class="model-list">${autoModelRow}</div>`;
 
     const activeModelForRuntime = rt.defaultModel || "";
     const activeLevelForRuntime = rt.defaultReasoningLevel || "";
@@ -360,65 +780,86 @@
             .join("")
         : `<option value="">Default</option>`;
 
-    detailView.innerHTML = `
-      <button id="back-btn" class="back-btn" type="button">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="15 18 9 12 15 6" />
-        </svg>
-        Coding agents on this computer
-      </button>
+    const profStateForTabs = state.profilesByRuntime.get(rt.id);
+    const profListForTabs = profStateForTabs?.profiles || rt.profiles || [];
+    const activeProfForTabs = profStateForTabs?.activeProfileId || rt.activeProfileId || "default";
+    const accountCount = profListForTabs.length + (profListForTabs.length === 0 || activeProfForTabs === "default" ? 1 : 0);
 
-      <div class="detail-header">
-        <div class="detail-title-group">
-          <div class="brand-icon">${brandIcon(rt.id)}</div>
-          <div>
-            <div class="row-title-line">
-              <h1 class="detail-title">${esc(rt.name)}</h1>
-              ${statusBadges(rt)}
-            </div>
-            <div class="row-subtitle mono">${esc(rt.id)}</div>
-          </div>
-        </div>
-        <div class="detail-actions">
-          ${
-            !rt.isDefault
-              ? `<button id="set-default-btn" class="btn btn-secondary btn-sm" type="button">Set as default</button>`
-              : ""
-          }
-          <label class="switch">
-            <input id="detail-toggle" type="checkbox" ${rt.enabled ? "checked" : ""} ${canToggle ? "" : "disabled"} />
-            <span class="slider"></span>
-          </label>
-        </div>
-      </div>
+    const tabs = [
+      { id: "overview", label: t("tabOverview") },
+      { id: "accounts", label: t("tabAccounts"), count: accountCount },
+    ];
+    if (isSignedIn) {
+      tabs.push(
+        { id: "models", label: t("tabModels"), count: models.length || null },
+        { id: "config", label: t("tabConfig") },
+        { id: "test", label: t("tabQuickTest") }
+      );
+    }
+    if (!tabs.some((t) => t.id === state.detailTab)) {
+      state.detailTab = "overview";
+    }
+    const activeTab = state.detailTab;
 
-      <div class="section-card">
+    const tabsHtml = `<div class="detail-tabs" role="tablist">
+      ${tabs
+        .map(
+          (t) => `<button type="button" role="tab" aria-selected="${activeTab === t.id ? "true" : "false"}" class="detail-tab ${activeTab === t.id ? "active" : ""}" data-tab="${t.id}">
+            <span>${esc(t.label)}</span>
+            ${t.count != null ? `<span class="detail-tab-count">${t.count}</span>` : ""}
+          </button>`
+        )
+        .join("")}
+    </div>`;
+
+    let tabBodyHtml = "";
+    if (activeTab === "overview") {
+      tabBodyHtml = `<div class="section-card">
         <div class="section-header">
-          <h2 class="section-title">Environment &amp; Status</h2>
+          <h2 class="section-title">${esc(t("envStatus"))}</h2>
           <div style="display:flex; gap:8px; align-items:center;">
             ${installActionHtml}
-            <button id="detail-recheck-btn" class="btn btn-secondary btn-sm" type="button">Recheck</button>
+            <button id="detail-recheck-btn" class="btn btn-secondary btn-sm" type="button">${esc(t("recheck"))}</button>
           </div>
         </div>
         <div class="kv-grid">
-          <div class="kv-label">Status</div>
-          <div class="kv-value">${rt.installed ? `<span class="pill pill-success">Installed</span>` : `<span class="pill pill-danger">Not installed</span>`}</div>
-          <div class="kv-label">Version</div>
-          <div class="kv-value mono">${esc(rt.version || "—")}${rt.testedVersion ? ` <span class="row-subtitle">(tested: v${esc(rt.testedVersion)})</span>` : ""}</div>
-          <div class="kv-label">Binary path</div>
-          <div class="kv-value mono">${esc(rt.binaryPath || "Not found")}${rt.binarySource ? ` <span class="pill">${esc(rt.binarySource)}</span>` : ""}</div>
-          <div class="kv-label">Account / Auth</div>
+          <div class="kv-label">${esc(t("status"))}</div>
+          <div class="kv-value">${rt.installed ? `<span class="pill pill-success">${esc(t("installed"))}</span>` : `<span class="pill pill-danger">${esc(t("notInstalled"))}</span>`}</div>
+          <div class="kv-label">${esc(t("account"))}</div>
           <div class="kv-value">${renderAuthValue(rt.auth)}</div>
-          ${rt.loginCommand ? `<div class="kv-label">Login command</div><div class="kv-value mono">${esc(rt.loginCommand)}</div>` : ""}
-          ${actionCmd ? `<div class="kv-label">${actionLabel} command</div><div class="kv-value mono">${esc(actionCmd)}</div>` : ""}
-          ${(rt.limits || []).length ? `<div class="kv-label">Usage limits</div><div class="kv-value">${renderLimits(rt.limits)}</div>` : ""}
+          ${(rt.limits || []).length ? `<div class="kv-label">${esc(t("usage"))}</div><div class="kv-value">${renderLimits(rt.limits, { showReset: true })}</div>` : ""}
         </div>
+        <details class="advanced-details">
+          <summary class="advanced-summary">
+            <span class="advanced-summary-more">${esc(t("more"))}</span>
+            <span class="advanced-summary-less">${esc(t("less"))}</span>
+          </summary>
+          <div class="kv-grid advanced-body">
+            <div class="kv-label">${esc(t("version"))}</div>
+            <div class="kv-value mono">${esc(rt.version || "—")}${rt.testedVersion ? ` <span class="row-subtitle">(tested: v${esc(rt.testedVersion)})</span>` : ""}</div>
+            <div class="kv-label">${esc(t("binaryPath"))}</div>
+            <div class="kv-value mono">${esc(rt.binaryPath || "Not found")}${rt.binarySource ? ` <span class="pill">${esc(rt.binarySource)}</span>` : ""}</div>
+            ${hasDiagnostic(rt, "signed-out") && (rt.effectiveLoginCommand || rt.loginCommand) ? `<div class="kv-label">${esc(t("loginCommand"))}</div><div class="kv-value mono">${esc(rt.effectiveLoginCommand || rt.loginCommand)}</div>` : ""}
+          </div>
+        </details>
         ${diagsHtml}
         <div id="install-console" class="console-output hidden"></div>
         <div id="install-meta" class="console-meta hidden"></div>
-      </div>
-
-      <div class="section-card">
+      </div>`;
+    } else if (activeTab === "accounts") {
+      tabBodyHtml = `${renderProfilesSection(rt)}`;
+    } else if (activeTab === "models" && isSignedIn) {
+      tabBodyHtml = `<div class="section-card">
+        <div class="section-header">
+          <h2 class="section-title">Available Models (${models.length})</h2>
+          <button id="load-models-btn" class="btn btn-secondary btn-sm" type="button" ${!rt.installed || isLoadingModels ? "disabled" : ""}>
+            ${isLoadingModels ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+        ${modelsHtml}
+      </div>`;
+    } else if (activeTab === "config" && isSignedIn) {
+      tabBodyHtml = `<div class="section-card">
         <div class="section-header">
           <h2 class="section-title">Configuration</h2>
           ${rt.isPlugin ? `<button id="remove-acp-btn" class="btn btn-danger btn-sm" type="button">Remove agent</button>` : ""}
@@ -439,19 +880,9 @@
             ${rt.configuredBinaryPath ? `<button id="clear-binary-btn" class="btn btn-secondary btn-sm" type="button">Clear</button>` : ""}
           </div>
         </div>
-      </div>
-
-      <div class="section-card">
-        <div class="section-header">
-          <h2 class="section-title">Available Models (${models.length})</h2>
-          <button id="load-models-btn" class="btn btn-secondary btn-sm" type="button" ${!rt.installed || isLoadingModels ? "disabled" : ""}>
-            ${models.length ? "Refresh models" : "Load models"}
-          </button>
-        </div>
-        ${modelsHtml}
-      </div>
-
-      <div class="section-card">
+      </div>`;
+    } else if (activeTab === "test" && isSignedIn) {
+      tabBodyHtml = `<div class="section-card">
         <div class="section-header">
           <h2 class="section-title">Quick Test (Read-Only + MCP Tool Bridge)</h2>
         </div>
@@ -475,10 +906,89 @@
         </div>
         <div id="test-console" class="console-output hidden"></div>
         <div id="test-meta" class="console-meta hidden"></div>
+      </div>`;
+    }
+
+    detailView.innerHTML = `
+      <button id="back-btn" class="back-btn" type="button">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6" />
+        </svg>
+        ${esc(t("pageTitle"))}
+      </button>
+
+      <div class="detail-header">
+        <div class="detail-title-group">
+          <div class="brand-icon">${brandIcon(rt.id)}</div>
+          <div>
+            <div class="row-title-line">
+              <h1 class="detail-title">${esc(rt.name)}</h1>
+              ${statusBadges(rt)}
+            </div>
+            <div class="row-subtitle mono">${esc(rt.cliCommand || rt.id)}</div>
+          </div>
+        </div>
+        <div class="detail-actions">
+          <button id="detail-lang-btn" class="btn btn-secondary btn-sm lang-btn" type="button" title="Switch language">${esc(state.lang.toUpperCase())}</button>
+          ${
+            rt.isPlugin && !isSignedIn
+              ? `<button id="remove-acp-btn" class="btn btn-danger btn-sm" type="button">Remove</button>`
+              : ""
+          }
+          ${
+            state.allowToggle
+              ? `<label class="switch">
+            <input id="detail-toggle" type="checkbox" ${rt.enabled ? "checked" : ""} ${canToggle ? "" : "disabled"} />
+            <span class="slider"></span>
+          </label>`
+              : ""
+          }
+        </div>
+      </div>
+
+      ${tabsHtml}
+      <div class="detail-tab-panel" role="tabpanel">
+        ${tabBodyHtml}
       </div>
     `;
 
     document.getElementById("back-btn").addEventListener("click", closeDetail);
+    document.getElementById("detail-lang-btn")?.addEventListener("click", () => {
+      setLang(state.lang === "vi" ? "en" : "vi");
+    });
+
+    detailView.querySelectorAll("button.detail-tab[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const next = btn.dataset.tab;
+        if (!next || next === state.detailTab) return;
+        if (state.detailTab === "test") stopActiveTest();
+        if (state.detailTab === "accounts") {
+          stopActiveLogin();
+          state.loginProfileId = null;
+        }
+        state.openMenuProfileId = null;
+        state.editingProfileId = null;
+        state.detailTab = next;
+        writeNavHash(rt.id, next);
+        renderDetail();
+        if (next === "overview") {
+          try {
+            const refreshed = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}?refresh=1`);
+            const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+            if (idx >= 0) state.runtimes[idx] = refreshed;
+            if (state.selectedId === rt.id) renderDetail();
+          } catch {
+            // Non-fatal
+          }
+        } else if (next === "accounts") {
+          loadProfilesAndHistory(rt.id, true);
+        } else if (next === "models" && isSignedIn && !state.loadingModels.has(rt.id)) {
+          loadModels(rt.id, true);
+        } else if (next === "test" && isSignedIn && !state.modelsByRuntime.has(rt.id) && !state.loadingModels.has(rt.id)) {
+          loadModels(rt.id, false);
+        }
+      });
+    });
 
     document.getElementById("detail-toggle")?.addEventListener("change", async (e) => {
       try {
@@ -503,8 +1013,9 @@
 
     document.getElementById("detail-recheck-btn")?.addEventListener("click", async () => {
       await loadRuntimes(true);
+      await loadProfilesAndHistory(rt.id, true);
       renderDetail();
-      showToast("Rechecked runtimes");
+      showToast("Rechecked runtimes & account usage");
     });
 
     document.getElementById("perm-mode-select")?.addEventListener("change", async (e) => {
@@ -552,7 +1063,7 @@
     document.getElementById("install-runtime-btn")?.addEventListener("click", () => {
       runInstallOrUpdate(rt.id, canInstall ? "install" : "update");
     });
-    document.getElementById("load-models-btn")?.addEventListener("click", () => loadModels(rt.id, models.length > 0));
+    document.getElementById("load-models-btn")?.addEventListener("click", () => loadModels(rt.id, true));
     document.getElementById("run-test-btn")?.addEventListener("click", () => runLiveTest(rt.id));
     document.getElementById("stop-test-btn")?.addEventListener("click", stopActiveTest);
 
@@ -579,6 +1090,957 @@
         ? lvls.map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join("")
         : `<option value="">Default</option>`;
     });
+
+    bindProfileEvents(rt);
+  }
+
+  function renderProfilesSection(rt) {
+    const profState = state.profilesByRuntime.get(rt.id);
+    const activeId = profState?.activeProfileId || rt.activeProfileId || "default";
+    const profiles = profState?.profiles || rt.profiles || [];
+    const isSysActive = activeId === "default";
+    const canLogin = rt.installed && Boolean(rt.loginCommand);
+
+    const renderProfileTitle = (profileId, currentLabel, badgesHtml) => {
+      if (state.editingProfileId === profileId) {
+        return `<form class="inline-rename-form" data-rename-form="${esc(profileId)}">
+          <input class="rename-input" type="text" value="${esc(currentLabel)}" placeholder="Account name or email" />
+          <button type="submit" class="btn btn-primary btn-sm">Save</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-cancel-rename="1">Cancel</button>
+        </form>`;
+      }
+      return `<div class="profile-title-line">
+        <span class="profile-name">${esc(currentLabel)}</span>
+        ${badgesHtml}
+      </div>`;
+    };
+
+    const moreIconSvg = `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor">
+      <circle cx="3" cy="8" r="1.35"/>
+      <circle cx="8" cy="8" r="1.35"/>
+      <circle cx="13" cy="8" r="1.35"/>
+    </svg>`;
+
+    const renderMoreMenu = (profileId, { isSignedIn, isSystem }) => {
+      const isOpen = state.openMenuProfileId === profileId;
+      const items = [];
+      if (canLogin) {
+        items.push(
+          `<button type="button" class="account-menu-item" role="menuitem" data-login-profile="${esc(profileId)}">${
+            isSignedIn ? esc(t("reSignIn")) : esc(t("signIn"))
+          }</button>`
+        );
+      }
+      if (isSignedIn) {
+        items.push(
+          `<button type="button" class="account-menu-item" role="menuitem" data-logout-profile="${esc(profileId)}">${esc(t("signedOut") === "Chưa đăng nhập" ? "Đăng xuất" : "Sign out")}</button>`
+        );
+      }
+      items.push(
+        `<button type="button" class="account-menu-item" role="menuitem" data-edit-profile="${esc(profileId)}">${esc(t("rename"))}</button>`
+      );
+      if (!isSystem) {
+        items.push(`<div class="account-menu-sep" role="separator"></div>`);
+        items.push(
+          `<button type="button" class="account-menu-item account-menu-item-danger" role="menuitem" data-delete-profile="${esc(profileId)}">${esc(t("delete"))}</button>`
+        );
+      }
+      return `<div class="account-menu-wrap">
+        <button type="button" class="btn btn-secondary btn-sm btn-icon-more" data-toggle-menu="${esc(profileId)}" aria-label="More actions" aria-haspopup="menu" aria-expanded="${isOpen ? "true" : "false"}">${moreIconSvg}</button>
+        ${isOpen ? `<div class="account-menu" role="menu">${items.join("")}</div>` : ""}
+      </div>`;
+    };
+
+    const renderInlineLoginPanel = () => `<div id="login-panel" class="login-panel login-panel-inline">
+      <div class="login-one-row">
+        <div id="login-url-bar" class="login-url-bar hidden"></div>
+        <form id="login-input-form" class="login-input-inline hidden">
+          <input id="login-code-input" class="rename-input mono" type="text" aria-label="Authorization code or callback URL" placeholder="${esc(t("pasteTokenPlaceholder"))}" autocomplete="off" spellcheck="false" />
+          <button id="login-verify-btn" type="submit" class="btn btn-primary btn-sm">${esc(t("verify"))}</button>
+        </form>
+        <span id="login-meta" class="login-panel-status" role="status" aria-live="polite">${esc(t("loading"))}</span>
+        <button id="stop-login-btn" class="btn btn-secondary btn-sm" type="button" aria-label="Cancel sign-in">${esc(t("cancel"))}</button>
+      </div>
+      <details id="login-log-details" class="login-log-details hidden">
+        <summary>Show CLI output</summary>
+        <div id="login-console" class="console-output"></div>
+      </details>
+    </div>`;
+
+    const rows = [];
+    if (profiles.length === 0 || isSysActive) {
+      const sysSignedIn = rt.auth?.status === "signed-in";
+      const sysLabel = profState?.systemLabel || (isSysActive && rt.activeProfileLabel) || "System Default";
+      const sysMeta = sysSignedIn
+        ? [rt.auth?.account, rt.auth?.billing && rt.auth.billing !== "unknown" ? rt.auth.billing : ""].filter(Boolean).join(" · ") || "Signed in"
+        : "Not signed in";
+      const sysLimits = (profState?.systemLimits && profState.systemLimits.length)
+        ? profState.systemLimits
+        : (isSysActive && rt.limits?.length ? rt.limits : []);
+      const sysLimitsHtml = sysLimits.length ? `<div class="profile-limits">${renderLimits(sysLimits, { showReset: true })}</div>` : "";
+      const sysBadges = `${!sysSignedIn ? `<span class="pill pill-warn">Signed out</span>` : ""}`;
+      const isEditingSys = state.editingProfileId === "default";
+      const isMenuOpen = state.openMenuProfileId === "default";
+      const isLoggingInSys = state.loginProfileId === "default";
+      rows.push(`<div class="profile-item ${isSysActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingInSys ? "login-open" : ""}">
+        <div class="profile-row-main">
+          <div class="profile-info">
+            ${renderProfileTitle("default", sysLabel === "System Default" && isEditingSys ? "" : sysLabel, sysBadges)}
+            <div class="profile-meta">${esc(sysMeta)}</div>
+            ${sysLimitsHtml}
+          </div>
+          ${
+            !isEditingSys
+              ? `<div class="profile-actions">
+                  ${isSysActive ? `<span class="btn btn-sm btn-active-state">Active</span>` : ""}
+                  ${!sysSignedIn && canLogin && !isLoggingInSys ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="default">Sign in</button>` : ""}
+                  ${renderMoreMenu("default", { isSignedIn: sysSignedIn, isSystem: true })}
+                </div>`
+              : ""
+          }
+        </div>
+        ${isLoggingInSys ? renderInlineLoginPanel() : ""}
+      </div>`);
+    }
+
+    const autoSwitch = Boolean(profState?.autoSwitch);
+    const smartSort = Boolean(profState?.smartSort);
+    for (let pIdx = 0; pIdx < profiles.length; pIdx++) {
+      const p = profiles[pIdx];
+      const isActive = activeId === p.id;
+      const isSignedIn = p.authStatus === "signed-in" || p.hasSnapshot;
+      const authPill =
+        !isSignedIn
+          ? `<span class="pill pill-warn">Signed out</span>`
+          : "";
+      const metaParts = [];
+      if (p.account && p.account !== p.label) metaParts.push(p.account);
+      if (p.billing && p.billing !== "unknown") metaParts.push(p.billing);
+      if (p.lastUsedAt) metaParts.push(`${t("lastActive")} ${formatTime(p.lastUsedAt)}`);
+      const profLimits = (p.limits && p.limits.length) ? p.limits : (isActive && rt.limits?.length ? rt.limits : []);
+      const limitsHtml = profLimits.length ? `<div class="profile-limits">${renderLimits(profLimits, { showReset: true })}</div>` : "";
+      const isEditing = state.editingProfileId === p.id;
+      const isMenuOpen = state.openMenuProfileId === p.id;
+      const isLoggingIn = state.loginProfileId === p.id;
+      const priorityPill = autoSwitch ? `<span class="pill pill-priority">#${pIdx + 1}</span>` : "";
+      const profBadges = `${priorityPill}${authPill}`;
+      const canDrag = !smartSort && profiles.length > 1 && !isEditing && !isLoggingIn;
+      const dragHandleBtn = canDrag
+        ? `<button type="button" class="btn btn-secondary btn-sm btn-icon-drag" data-drag-handle="${esc(p.id)}" title="Drag to reorder (or press ↑ / ↓)" aria-label="Drag to reorder">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/>
+              <circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/>
+              <circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/>
+            </svg>
+          </button>`
+        : "";
+
+      rows.push(`<div class="profile-item ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingIn ? "login-open" : ""}" data-profile-id="${esc(p.id)}" ${canDrag ? `draggable="true"` : ""}>
+        <div class="profile-row-main">
+          <div class="profile-info">
+            ${renderProfileTitle(p.id, p.label, profBadges)}
+            ${metaParts.length ? `<div class="profile-meta">${esc(metaParts.join(" · "))}</div>` : ""}
+            ${limitsHtml}
+          </div>
+          ${
+            !isEditing
+              ? `<div class="profile-actions">
+                  ${dragHandleBtn}
+                  ${isActive ? `<span class="btn btn-sm btn-active-state">${esc(t("active"))}</span>` : ""}
+                  ${!isActive && isSignedIn ? `<button type="button" class="btn btn-secondary btn-sm" data-switch-profile="${esc(p.id)}">${esc(t("use"))}</button>` : ""}
+                  ${!isSignedIn && canLogin && !isLoggingIn ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="${esc(p.id)}">${esc(t("signIn"))}</button>` : ""}
+                  ${renderMoreMenu(p.id, { isSignedIn, isSystem: false })}
+                </div>`
+              : ""
+          }
+        </div>
+        ${isLoggingIn ? renderInlineLoginPanel() : ""}
+      </div>`);
+    }
+
+    const addFormHtml = state.showAddProfile
+      ? `<form id="add-profile-form" class="profile-add-form">
+          <label class="field">
+            <span>${esc(t("accountLabel"))}</span>
+            <input id="new-profile-label" required placeholder="e.g. Work, Personal" />
+          </label>
+          <label class="checkbox-field" style="margin-bottom:10px;">
+            <input id="new-profile-activate" type="checkbox" checked />
+            <span>${esc(t("switchImmediate"))}</span>
+          </label>
+          <div style="display:flex; gap:8px; justify-content:flex-end;">
+            <button id="cancel-add-profile-btn" type="button" class="btn btn-secondary btn-sm">${esc(t("cancel"))}</button>
+            <button type="submit" class="btn btn-primary btn-sm">${esc(t("add"))}</button>
+          </div>
+        </form>`
+      : "";
+
+    const supportsVault = Boolean(profState?.supportsVault ?? rt.supportsVault);
+    const historyEntries = state.historyByRuntime.get(rt.id) || [];
+    const subTab = state.accountsSubTab === "history" ? "history" : "list";
+
+    const subTabsHtml = `<div class="sub-tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="${subTab === "list" ? "true" : "false"}" class="sub-tab ${subTab === "list" ? "active" : ""}" data-accounts-subtab="list">${esc(t("listAccount"))}</button>
+      <button type="button" role="tab" aria-selected="${subTab === "history" ? "true" : "false"}" class="sub-tab ${subTab === "history" ? "active" : ""}" data-accounts-subtab="history">${esc(t("history"))}${historyEntries.length ? ` <span class="sub-tab-count">${historyEntries.length}</span>` : ""}</button>
+    </div>`;
+
+    const headerActionsHtml = subTab === "list"
+      ? `<div style="display:flex; gap:12px; align-items:center;">
+          ${profiles.length > 1 ? `<label class="auto-switch-toggle" title="Automatically sort by earliest quota reset; turn off to reorder manually">
+            <span class="auto-switch-label">${esc(t("smartSort"))}</span>
+            <span class="switch switch-sm">
+              <input id="toggle-smart-sort-input" type="checkbox" ${smartSort ? "checked" : ""} />
+              <span class="slider"></span>
+            </span>
+          </label>
+          <label class="auto-switch-toggle" title="Auto-switch in priority order when 5h or 7d quota reaches 100%">
+            <span class="auto-switch-label">${esc(t("autoSwitch"))}</span>
+            <span class="switch switch-sm">
+              <input id="toggle-auto-switch-input" type="checkbox" ${autoSwitch ? "checked" : ""} />
+              <span class="slider"></span>
+            </span>
+          </label>` : ""}
+          ${supportsVault && isSysActive && rt.auth?.status === "signed-in" ? `<button id="capture-profile-btn" class="btn btn-primary btn-sm" type="button">${esc(t("saveCurrent"))}</button>` : ""}
+          <button id="toggle-add-profile-btn" class="btn btn-secondary btn-sm btn-icon-add" type="button" title="${esc(t("addAccount"))}" aria-label="${esc(t("addAccount"))}">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>`
+      : `<div style="display:flex; gap:8px; align-items:center;">
+          ${historyEntries.length ? `<button id="clear-history-btn" class="btn btn-secondary btn-sm" type="button">${esc(t("clear"))}</button>` : ""}
+        </div>`;
+
+    const bodyHtml = subTab === "list"
+      ? `<div class="profile-list">${rows.join("")}</div>${addFormHtml}`
+      : historyEntries.length
+        ? `<div class="history-list">
+            ${historyEntries
+              .map(
+                (h) => `<div class="history-item">
+                  <div class="history-main">
+                    ${eventBadge(h.event)}
+                    <span>${esc(h.profileName || h.profileId || "System Default")}</span>
+                    ${h.account && h.account !== h.profileName ? `<span class="row-subtitle">· ${esc(h.account)}</span>` : ""}
+                  </div>
+                  <span class="history-time">${esc(formatTime(h.timestamp))}</span>
+                </div>`
+              )
+              .join("")}
+          </div>`
+        : `<div class="row-subtitle">${esc(t("noHistory"))}</div>`;
+
+    return `<div class="section-card">
+      <div class="section-header accounts-section-header">
+        ${subTabsHtml}
+        ${headerActionsHtml}
+      </div>
+      ${bodyHtml}
+    </div>`;
+  }
+
+  function renderHistorySection(rt) {
+    const entries = state.historyByRuntime.get(rt.id) || [];
+    if (!entries.length) return "";
+    return `<details class="section-card history-details">
+      <summary class="history-summary">
+        <span class="section-title">Login History (${entries.length})</span>
+        <span class="history-summary-hint">Show</span>
+      </summary>
+      <div class="history-body">
+        <div class="history-list">
+          ${entries
+            .map(
+              (h) => `<div class="history-item">
+                <div class="history-main">
+                  ${eventBadge(h.event)}
+                  <span>${esc(h.profileName || h.profileId || "System Default")}</span>
+                  ${h.account && h.account !== h.profileName ? `<span class="row-subtitle">· ${esc(h.account)}</span>` : ""}
+                </div>
+                <span class="history-time">${esc(formatTime(h.timestamp))}</span>
+              </div>`
+            )
+            .join("")}
+        </div>
+        <div style="display:flex; justify-content:flex-end; margin-top:8px;">
+          <button id="clear-history-btn" class="btn btn-secondary btn-sm" type="button">Clear history</button>
+        </div>
+      </div>
+    </details>`;
+  }
+
+  function bindProfileEvents(rt) {
+    detailView.querySelectorAll("button[data-accounts-subtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.accountsSubtab;
+        if (!next || next === state.accountsSubTab) return;
+        state.accountsSubTab = next;
+        renderDetail();
+      });
+    });
+    document.getElementById("capture-profile-btn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/capture`, {
+          method: "POST",
+          body: JSON.stringify({ activate: true }),
+        });
+        if (data.runtime) {
+          const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+          if (idx >= 0) state.runtimes[idx] = data.runtime;
+        }
+        await loadProfilesAndHistory(rt.id);
+        showToast(
+          data.created
+            ? `Saved "${data.profile?.label || "account"}" to vault`
+            : `Updated saved credentials for "${data.profile?.label || "account"}"`
+        );
+      } catch (err) {
+        showToast(err.message);
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("toggle-add-profile-btn")?.addEventListener("click", () => {
+      state.showAddProfile = !state.showAddProfile;
+      renderDetail();
+      if (state.showAddProfile) {
+        document.getElementById("new-profile-label")?.focus();
+      }
+    });
+
+    document.getElementById("cancel-add-profile-btn")?.addEventListener("click", () => {
+      state.showAddProfile = false;
+      renderDetail();
+    });
+
+    document.getElementById("add-profile-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const label = document.getElementById("new-profile-label")?.value.trim() || "";
+      const envRaw = document.getElementById("new-profile-env")?.value || "";
+      const activate = Boolean(document.getElementById("new-profile-activate")?.checked);
+      const env = {};
+      for (const line of envRaw.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("#")) continue;
+        const eq = trimmed.indexOf("=");
+        if (eq > 0) {
+          env[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
+        }
+      }
+      try {
+        const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles`, {
+          method: "POST",
+          body: JSON.stringify({
+            label,
+            env: Object.keys(env).length ? env : undefined,
+            activate,
+          }),
+        });
+        state.showAddProfile = false;
+        if (data.runtime) {
+          const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+          if (idx >= 0) state.runtimes[idx] = data.runtime;
+        }
+        state.modelsByRuntime.delete(rt.id);
+        await loadProfilesAndHistory(rt.id);
+        showToast(`Created profile "${label}"`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById("toggle-smart-sort-input")?.addEventListener("change", async (e) => {
+      const profState = state.profilesByRuntime.get(rt.id) || {};
+      const nextEnabled = Boolean(e.currentTarget.checked);
+      try {
+        const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/smart-sort`, {
+          method: "PUT",
+          body: JSON.stringify({ enabled: nextEnabled }),
+        });
+        state.profilesByRuntime.set(rt.id, {
+          ...profState,
+          smartSort: Boolean(data.smartSort),
+          activeProfileId: data.activeProfileId || profState.activeProfileId,
+          profiles: data.profiles || profState.profiles,
+        });
+        if (data.runtimeView) {
+          const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+          if (idx >= 0) state.runtimes[idx] = data.runtimeView;
+        }
+        renderDetail();
+        if (data.switchedTo) {
+          showToast(`Auto-switched to ${data.switchedTo.label}`);
+        } else {
+          showToast(nextEnabled ? "Smart sort enabled" : "Manual sort unlocked");
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById("toggle-auto-switch-input")?.addEventListener("change", async (e) => {
+      const profState = state.profilesByRuntime.get(rt.id) || {};
+      const nextEnabled = Boolean(e.currentTarget.checked);
+      try {
+        const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/auto-switch`, {
+          method: "PUT",
+          body: JSON.stringify({ enabled: nextEnabled }),
+        });
+        state.profilesByRuntime.set(rt.id, {
+          ...profState,
+          autoSwitch: Boolean(data.autoSwitch),
+          activeProfileId: data.activeProfileId || profState.activeProfileId,
+          profiles: data.profiles || profState.profiles,
+        });
+        if (data.runtimeView) {
+          const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+          if (idx >= 0) state.runtimes[idx] = data.runtimeView;
+        }
+        renderDetail();
+        if (data.switchedTo) {
+          showToast(`Auto-switched to ${data.switchedTo.label}`);
+        } else {
+          showToast(nextEnabled ? "Auto switch enabled" : "Auto switch disabled");
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    async function saveProfileOrder(newOrder) {
+      const profState = state.profilesByRuntime.get(rt.id) || {};
+      try {
+        const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/order`, {
+          method: "PUT",
+          body: JSON.stringify({ order: newOrder }),
+        });
+        state.profilesByRuntime.set(rt.id, {
+          ...profState,
+          profiles: data.profiles || profState.profiles,
+        });
+        renderDetail();
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function moveProfileInOrder(profileId, delta) {
+      const profState = state.profilesByRuntime.get(rt.id) || {};
+      const list = (profState.profiles || []).map((p) => p.id);
+      const idx = list.indexOf(profileId);
+      const targetIdx = idx + delta;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return;
+      [list[idx], list[targetIdx]] = [list[targetIdx], list[idx]];
+      saveProfileOrder(list);
+    }
+
+    detailView.querySelectorAll("button[data-drag-handle]").forEach((btn) => {
+      btn.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          moveProfileInOrder(btn.dataset.dragHandle, -1);
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          moveProfileInOrder(btn.dataset.dragHandle, 1);
+        }
+      });
+    });
+
+    let draggedProfileId = null;
+    detailView.querySelectorAll(".profile-item[draggable='true']").forEach((item) => {
+      item.addEventListener("dragstart", (e) => {
+        draggedProfileId = item.dataset.profileId || null;
+        item.classList.add("dragging");
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+      });
+      item.addEventListener("dragover", (e) => {
+        if (!draggedProfileId || draggedProfileId === item.dataset.profileId) return;
+        e.preventDefault();
+        item.classList.add("drag-over");
+      });
+      item.addEventListener("dragleave", () => {
+        item.classList.remove("drag-over");
+      });
+      item.addEventListener("drop", (e) => {
+        e.preventDefault();
+        item.classList.remove("drag-over");
+        const targetId = item.dataset.profileId;
+        if (!draggedProfileId || !targetId || draggedProfileId === targetId) return;
+        const profState = state.profilesByRuntime.get(rt.id) || {};
+        const list = (profState.profiles || []).map((p) => p.id);
+        const fromIdx = list.indexOf(draggedProfileId);
+        const toIdx = list.indexOf(targetId);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const [moved] = list.splice(fromIdx, 1);
+        list.splice(toIdx, 0, moved);
+        draggedProfileId = null;
+        saveProfileOrder(list);
+      });
+      item.addEventListener("dragend", () => {
+        draggedProfileId = null;
+        detailView.querySelectorAll(".profile-item").forEach((el) => {
+          el.classList.remove("dragging", "drag-over");
+        });
+      });
+    });
+
+    detailView.querySelectorAll("button[data-toggle-menu]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const profileId = btn.dataset.toggleMenu;
+        state.openMenuProfileId = state.openMenuProfileId === profileId ? null : profileId;
+        renderDetail();
+      });
+    });
+
+    detailView.querySelectorAll("button[data-edit-profile]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.openMenuProfileId = null;
+        state.editingProfileId = btn.dataset.editProfile;
+        renderDetail();
+        const input = detailView.querySelector(".rename-input");
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      });
+    });
+
+    detailView.querySelectorAll("button[data-cancel-rename]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.editingProfileId = null;
+        renderDetail();
+      });
+    });
+
+    detailView.querySelectorAll("form[data-rename-form]").forEach((form) => {
+      form.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          state.editingProfileId = null;
+          renderDetail();
+        }
+      });
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const profileId = form.dataset.renameForm;
+        const label = form.querySelector(".rename-input")?.value.trim() || "";
+        try {
+          const data = await apiJSON(
+            `/api/runtimes/${encodeURIComponent(rt.id)}/profiles/${encodeURIComponent(profileId)}`,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ label }),
+            }
+          );
+          state.editingProfileId = null;
+          if (data.runtime) {
+            const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+            if (idx >= 0) state.runtimes[idx] = data.runtime;
+          }
+          await loadProfilesAndHistory(rt.id);
+          showToast(label ? `Renamed to "${label}"` : "Reset profile name");
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    detailView.querySelectorAll("button[data-switch-profile]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const profileId = btn.dataset.switchProfile;
+        btn.disabled = true;
+        try {
+          const data = await apiJSON(
+            `/api/runtimes/${encodeURIComponent(rt.id)}/profiles/${encodeURIComponent(profileId)}/switch`,
+            { method: "POST" }
+          );
+          if (data.runtime) {
+            const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+            if (idx >= 0) state.runtimes[idx] = data.runtime;
+          }
+          state.modelsByRuntime.delete(rt.id);
+          await loadProfilesAndHistory(rt.id);
+          showToast(`Switched ${rt.name} profile`);
+        } catch (err) {
+          showToast(err.message);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    detailView.querySelectorAll("button[data-delete-profile]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const profileId = btn.dataset.deleteProfile;
+        state.openMenuProfileId = null;
+        btn.disabled = true;
+        try {
+          const data = await apiJSON(
+            `/api/runtimes/${encodeURIComponent(rt.id)}/profiles/${encodeURIComponent(profileId)}`,
+            { method: "DELETE" }
+          );
+          if (data.runtime) {
+            const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+            if (idx >= 0) state.runtimes[idx] = data.runtime;
+          }
+          state.modelsByRuntime.delete(rt.id);
+          await loadProfilesAndHistory(rt.id);
+          showToast("Deleted profile");
+        } catch (err) {
+          showToast(err.message);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    detailView.querySelectorAll("button[data-login-profile]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const profileId = btn.dataset.loginProfile;
+        state.openMenuProfileId = null;
+        state.loginProfileId = profileId;
+        renderDetail();
+        runProfileLogin(rt.id, profileId);
+      });
+    });
+
+    detailView.querySelectorAll("button[data-logout-profile]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const profileId = btn.dataset.logoutProfile;
+        state.openMenuProfileId = null;
+        btn.disabled = true;
+        try {
+          const data = await apiJSON(
+            `/api/runtimes/${encodeURIComponent(rt.id)}/profiles/${encodeURIComponent(profileId)}/logout`,
+            { method: "POST" }
+          );
+          if (data.runtime) {
+            const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+            if (idx >= 0) state.runtimes[idx] = data.runtime;
+          }
+          state.modelsByRuntime.delete(rt.id);
+          await loadProfilesAndHistory(rt.id);
+          showToast("Signed out (cleared app & vault credentials)");
+        } catch (err) {
+          showToast(err.message);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    detailView.querySelectorAll("button[data-copy-cmd]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const cmd = btn.dataset.copyCmd || "";
+        try {
+          await navigator.clipboard.writeText(cmd);
+          showToast("Copied login command");
+        } catch {
+          showToast(cmd);
+        }
+      });
+    });
+
+    let rawLoginToken = "";
+    let autoVerifyTimer = null;
+
+    function maskTokenPreview(token) {
+      const s = String(token || "").trim();
+      if (!s) return "";
+      const visibleLen = Math.min(8, Math.max(3, Math.floor(s.length / 4)));
+      if (s.length <= visibleLen) return s;
+      return s.slice(0, visibleLen) + "••••••••";
+    }
+
+    const codeInputEl = document.getElementById("login-code-input");
+    const loginInputFormEl = document.getElementById("login-input-form");
+
+    codeInputEl?.addEventListener("paste", (e) => {
+      const pasted = e.clipboardData?.getData("text");
+      if (!pasted) return;
+      e.preventDefault();
+      rawLoginToken = pasted.trim();
+      codeInputEl.value = maskTokenPreview(rawLoginToken);
+      if (autoVerifyTimer) clearTimeout(autoVerifyTimer);
+      const metaEl = document.getElementById("login-meta");
+      if (metaEl && rawLoginToken) {
+        metaEl.textContent = "";
+        metaEl.classList.remove("is-error", "is-success");
+        metaEl.classList.add("is-verifying", "hidden");
+      }
+      if (rawLoginToken) {
+        const verifyBtn = document.getElementById("login-verify-btn");
+        if (verifyBtn) {
+          verifyBtn.innerHTML = `<span class="spinner-inline" aria-hidden="true"></span>Auto…`;
+        }
+        autoVerifyTimer = setTimeout(() => {
+          autoVerifyTimer = null;
+          if (state.activeLoginId && !codeInputEl.disabled) {
+            loginInputFormEl?.requestSubmit();
+          }
+        }, 1000);
+      }
+    });
+
+    codeInputEl?.addEventListener("input", () => {
+      if (autoVerifyTimer) {
+        clearTimeout(autoVerifyTimer);
+        autoVerifyTimer = null;
+      }
+      rawLoginToken = codeInputEl.value;
+    });
+
+    document.getElementById("stop-login-btn")?.addEventListener("click", () => {
+      if (autoVerifyTimer) {
+        clearTimeout(autoVerifyTimer);
+        autoVerifyTimer = null;
+      }
+      rawLoginToken = "";
+      stopActiveLogin();
+      state.loginProfileId = null;
+      renderDetail();
+    });
+
+    loginInputFormEl?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (autoVerifyTimer) {
+        clearTimeout(autoVerifyTimer);
+        autoVerifyTimer = null;
+      }
+      const loginId = state.activeLoginId;
+      const inputEl = document.getElementById("login-code-input");
+      const verifyBtn = document.getElementById("login-verify-btn");
+      const metaEl = document.getElementById("login-meta");
+      const consoleEl = document.getElementById("login-console");
+      if (!loginId || !inputEl) return;
+      const val = (rawLoginToken || inputEl.value).trim();
+      inputEl.disabled = true;
+      if (verifyBtn) {
+        verifyBtn.disabled = true;
+        verifyBtn.innerHTML = `<span class="spinner-inline" aria-hidden="true"></span>Verifying…`;
+      }
+      if (metaEl) {
+        metaEl.textContent = "Verifying authorization…";
+        metaEl.classList.remove("is-error", "is-success");
+        metaEl.classList.add("is-verifying");
+      }
+      try {
+        await apiJSON(`/api/login/${encodeURIComponent(loginId)}/input`, {
+          method: "POST",
+          body: JSON.stringify({ input: val }),
+        });
+        rawLoginToken = "";
+        inputEl.value = "";
+        if (consoleEl) {
+          consoleEl.textContent += (val ? "[sent auth code]\n" : "[sent Enter]\n");
+          consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+      } catch (err) {
+        inputEl.disabled = false;
+        if (verifyBtn) {
+          verifyBtn.disabled = false;
+          verifyBtn.textContent = "Verify";
+        }
+        if (metaEl) {
+          metaEl.textContent = err.message || "Verification failed";
+          metaEl.classList.remove("is-verifying");
+          metaEl.classList.add("is-error");
+        }
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById("clear-history-btn")?.addEventListener("click", async () => {
+      try {
+        await apiJSON(`/api/login-history?runtime=${encodeURIComponent(rt.id)}`, {
+          method: "DELETE",
+        });
+        state.historyByRuntime.set(rt.id, []);
+        renderDetail();
+        showToast("Cleared login history");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  async function loadProfilesAndHistory(id, refresh = false) {
+    try {
+      const profUrl = `/api/runtimes/${encodeURIComponent(id)}/profiles${refresh ? "?refresh=1" : ""}`;
+      const [profData, histData] = await Promise.all([
+        apiJSON(profUrl),
+        apiJSON(`/api/login-history?runtime=${encodeURIComponent(id)}&limit=30`),
+      ]);
+      state.profilesByRuntime.set(id, profData);
+      state.historyByRuntime.set(id, histData.history || []);
+      if (state.selectedId === id) renderDetail();
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function stopActiveLogin() {
+    if (state.activeLoginAbort) {
+      state.activeLoginAbort.abort();
+      state.activeLoginAbort = null;
+    }
+    state.activeLoginId = null;
+  }
+
+  async function runProfileLogin(id, profileId) {
+    stopActiveLogin();
+    const panelEl = document.getElementById("login-panel");
+    const consoleEl = document.getElementById("login-console");
+    const logDetailsEl = document.getElementById("login-log-details");
+    const metaEl = document.getElementById("login-meta");
+    const urlBarEl = document.getElementById("login-url-bar");
+    const inputForm = document.getElementById("login-input-form");
+    const codeInput = document.getElementById("login-code-input");
+    const stopBtn = document.getElementById("stop-login-btn");
+    if (!panelEl || !consoleEl || !metaEl) return;
+
+    panelEl.classList.remove("hidden");
+    if (logDetailsEl) logDetailsEl.open = false;
+    urlBarEl?.classList.add("hidden");
+    inputForm?.classList.add("hidden");
+    stopBtn?.classList.remove("hidden");
+    consoleEl.textContent = "";
+    metaEl.textContent = "Starting sign-in…";
+    metaEl.classList.remove("is-error", "is-success");
+
+    const controller = new AbortController();
+    state.activeLoginAbort = controller;
+
+    try {
+      const res = await fetch(apiURL(`/api/runtimes/${encodeURIComponent(id)}/login`), {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ profileId }),
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() || "";
+
+        for (const frame of parts) {
+          let eventType = "message";
+          let dataStr = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) eventType = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+          }
+          if (!dataStr) continue;
+          const payload = JSON.parse(dataStr);
+          if (eventType === "started" && payload.loginId) {
+            state.activeLoginId = payload.loginId;
+            inputForm?.classList.remove("hidden");
+            metaEl.textContent = "";
+            metaEl.classList.add("hidden");
+            codeInput?.focus();
+          } else if (eventType === "chunk") {
+            consoleEl.textContent += payload.text || "";
+          } else if (eventType === "log") {
+            consoleEl.textContent += (payload.line || "") + "\n";
+          } else if (eventType === "url" && payload.url && urlBarEl) {
+            urlBarEl.innerHTML = `
+              <a class="btn btn-primary btn-sm" href="${esc(payload.url)}" target="_blank" rel="noreferrer">Open ↗</a>
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-copy" data-copy-login-url="${esc(payload.url)}" title="Copy sign-in link" aria-label="Copy sign-in link">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.4"/>
+                  <path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5" stroke="currentColor" stroke-width="1.4"/>
+                </svg>
+              </button>`;
+            urlBarEl.querySelector("button[data-copy-login-url]")?.addEventListener("click", async (ev) => {
+              const u = ev.currentTarget.dataset.copyLoginUrl || "";
+              try {
+                await navigator.clipboard.writeText(u);
+                showToast("Copied sign-in link");
+              } catch {
+                showToast("Unable to copy link");
+              }
+            });
+            urlBarEl.classList.remove("hidden");
+          } else if (eventType === "error") {
+            consoleEl.textContent += `[error] ${payload.message || "Unknown error"}\n`;
+            metaEl.textContent = payload.message || "Sign-in failed";
+            metaEl.classList.remove("hidden", "is-verifying");
+            metaEl.classList.add("is-error");
+            if (codeInput) codeInput.disabled = false;
+            const verifyBtn = document.getElementById("login-verify-btn");
+            if (verifyBtn) {
+              verifyBtn.disabled = false;
+              verifyBtn.textContent = "Verify";
+            }
+            if (logDetailsEl) {
+              logDetailsEl.classList.remove("hidden");
+              logDetailsEl.open = true;
+            }
+          } else if (eventType === "done") {
+            state.activeLoginId = null;
+            inputForm?.classList.add("hidden");
+            metaEl.classList.remove("is-verifying");
+            if (payload.runtime) {
+              const idx = state.runtimes.findIndex((r) => r.id === id);
+              if (idx >= 0) state.runtimes[idx] = payload.runtime;
+            }
+            if (Array.isArray(payload.profiles)) {
+              const existingProf = state.profilesByRuntime.get(id) || {};
+              state.profilesByRuntime.set(id, {
+                ...existingProf,
+                activeProfileId: payload.runtime?.activeProfileId || existingProf.activeProfileId,
+                profiles: payload.profiles,
+              });
+            }
+            if (payload.ok) {
+              metaEl.textContent = "Signed in";
+              metaEl.classList.remove("hidden");
+              metaEl.classList.add("is-success");
+              state.loginProfileId = null;
+              showToast("Signed in successfully");
+              renderDetail();
+            } else {
+              metaEl.textContent = payload.error ? `Failed: ${payload.error}` : "Sign-in failed";
+              metaEl.classList.remove("hidden");
+              metaEl.classList.add("is-error");
+              if (logDetailsEl) {
+                logDetailsEl.classList.remove("hidden");
+                logDetailsEl.open = true;
+              }
+              if (stopBtn) stopBtn.textContent = "Close";
+            }
+            loadProfilesAndHistory(id, true);
+          }
+          consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+      }
+    } catch (err) {
+      if (err.name === "AbortError") {
+        metaEl.textContent = "Cancelled";
+      } else {
+        consoleEl.textContent += `[error] ${err.message}\n`;
+        metaEl.textContent = err.message || "Sign-in failed";
+        metaEl.classList.add("is-error");
+        if (logDetailsEl) {
+          logDetailsEl.classList.remove("hidden");
+          logDetailsEl.open = true;
+        }
+        if (stopBtn) stopBtn.textContent = "Close";
+      }
+    } finally {
+      state.activeLoginAbort = null;
+      state.activeLoginId = null;
+      inputForm?.classList.add("hidden");
+    }
   }
 
   async function selectModel(runtime, model, reasoningLevel) {
@@ -593,7 +2055,11 @@
         rt.defaultModel = model;
         rt.defaultReasoningLevel = reasoningLevel;
       }
-      showToast(`Default model for ${rt?.name || runtime}: ${model}${reasoningLevel ? ` (${reasoningLevel})` : ""}`);
+      showToast(
+        model
+          ? `Default model for ${rt?.name || runtime}: ${model}${reasoningLevel ? ` (${reasoningLevel})` : ""}`
+          : `Default model for ${rt?.name || runtime}: Auto`
+      );
       renderDetail();
     } catch (err) {
       showToast(err.message);
@@ -689,22 +2155,96 @@
     return data;
   }
 
+  function upsertRuntimeOrdered(rt) {
+    const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+    if (idx >= 0) {
+      state.runtimes[idx] = rt;
+    } else {
+      state.runtimes.push(rt);
+    }
+    if (state.runtimeOrder.length) {
+      const rank = new Map(state.runtimeOrder.map((id, i) => [id, i]));
+      state.runtimes.sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999));
+    }
+  }
+
   async function loadRuntimes(recheck = false) {
+    if (state.activeLoadAbort) {
+      state.activeLoadAbort.abort();
+      state.activeLoadAbort = null;
+    }
+    const controller = new AbortController();
+    state.activeLoadAbort = controller;
+    state.loadingRuntimes = true;
     refreshBtn.classList.add("spinning");
+
+    const seenIds = new Set();
     try {
-      const data = await apiJSON(`/api/runtimes?recheck=${recheck ? "true" : "false"}`);
-      state.runtimes = data.runtimes || [];
-      state.selection = data.selection || null;
-      pickerEl?.refreshSelection?.();
-      if (state.selectedId) {
-        renderDetail();
-      } else {
-        renderList();
+      const res = await fetch(apiURL(`/api/runtimes/stream?recheck=${recheck ? "true" : "false"}`), {
+        headers: authHeaders({ Accept: "text/event-stream" }),
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Request failed (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() || "";
+
+        for (const frame of parts) {
+          let eventType = "message";
+          let dataStr = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) eventType = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+          }
+          if (!dataStr) continue;
+          const payload = JSON.parse(dataStr);
+          if (eventType === "meta") {
+            state.runtimeOrder = Array.isArray(payload.order) ? payload.order : [];
+            state.selection = payload.selection || null;
+            state.allowToggle = Boolean(payload.host?.allowToggle);
+            state.scopedApp = payload.host?.scopedApp || "";
+            pickerEl?.refreshSelection?.();
+          } else if (eventType === "runtime" && payload.id) {
+            seenIds.add(payload.id);
+            upsertRuntimeOrdered(payload);
+            if (state.selectedId) {
+              if (state.selectedId === payload.id) renderDetail();
+            } else {
+              renderList();
+            }
+          }
+        }
+      }
+
+      if (seenIds.size > 0) {
+        state.runtimes = state.runtimes.filter((r) => seenIds.has(r.id));
       }
     } catch (err) {
-      runtimeCard.innerHTML = `<div class="loading-row">Failed to load runtimes: ${esc(err.message)}</div>`;
+      if (err.name !== "AbortError" && state.runtimes.length === 0) {
+        runtimeCard.innerHTML = `<div class="loading-row">Failed to load runtimes: ${esc(err.message)}</div>`;
+      }
     } finally {
-      refreshBtn.classList.remove("spinning");
+      if (state.activeLoadAbort === controller) {
+        state.activeLoadAbort = null;
+        state.loadingRuntimes = false;
+        refreshBtn.classList.remove("spinning");
+        if (state.selectedId) {
+          renderDetail();
+        } else if (state.runtimes.length > 0) {
+          renderList();
+        }
+      }
     }
   }
 
@@ -868,7 +2408,49 @@
     }
   });
 
+  document.addEventListener("click", (e) => {
+    if (state.openMenuProfileId && !e.target.closest(".account-menu-wrap")) {
+      state.openMenuProfileId = null;
+      if (state.selectedId) renderDetail();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.openMenuProfileId) {
+      state.openMenuProfileId = null;
+      if (state.selectedId) renderDetail();
+    }
+  });
+
+  document.getElementById("lang-toggle-btn")?.addEventListener("click", () => {
+    setLang(state.lang === "vi" ? "en" : "vi");
+  });
+  applyStaticI18n();
   refreshBtn.addEventListener("click", () => loadRuntimes(true));
 
-  loadRuntimes(false);
+  window.addEventListener("hashchange", () => {
+    const nav = readNavHash();
+    if (!nav.id) {
+      if (state.selectedId) closeDetail();
+      return;
+    }
+    if (nav.id !== state.selectedId || nav.tab !== state.detailTab) {
+      openDetail(nav.id, nav.tab);
+    }
+  });
+
+  // Restore detail route on page refresh before streaming runtime status.
+  const initialNav = readNavHash();
+  if (initialNav.id) {
+    state.selectedId = initialNav.id;
+    state.detailTab = initialNav.tab || "overview";
+    state.loadingRuntimes = true;
+    listView.classList.add("hidden");
+    detailView.classList.remove("hidden");
+    renderDetail();
+    loadProfilesAndHistory(initialNav.id, true);
+  }
+
+  // Poll fresh status & token usage on initial page load / reload; subsequent UI interactions reuse cache.
+  loadRuntimes(true);
 })();

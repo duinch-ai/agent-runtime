@@ -1,6 +1,6 @@
 package drivers
 
-import "agent-runtime-go/pkg/types"
+import "github.com/duinch-ai/agent-runtime/pkg/types"
 
 var (
 	AntigravityAcpArgs       = []string{"acp"}

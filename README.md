@@ -1,328 +1,210 @@
-# agent-runtime-go
+# agent-runtime
 
-**Zero-dependency Go SDK & embeddable dark-mode Web UI** for discovering, managing, installing, and running local coding-agent CLIs (`agy`, `claude`, `codex`, `opencode`, and any ACP v1 CLI) from any platform — Go backends, Electron, Tauri, Flutter, native desktop apps, or Web frontends (React/Vue/Next.js/HTML).
+**Embeddable Go SDK, Headless/Tray Manager & Web UI** for discovering, installing, managing multi-account quotas, and running local coding-agent CLIs (`agy`, `claude`, `codex`, `opencode`, and any ACP v1 CLI) across **macOS, Windows, and Linux**.
 
-## Highlights
-
-- **Zero external dependencies**: pure Go standard library (`net/http`, `encoding/json`, `os/exec`, `embed`).
-- **All-in-one sidecar binary (~7 MB)**: bundles all 5 CLI drivers, loopback HTTP MCP tool bridge, usage-limit probing, 1-click CLI install/update, and the dark-mode Settings UI via `//go:embed`.
-- **Safe child-process isolation**: allowlisted environment variables (never leaks host API keys), detached process groups, cross-platform tree kill, and orphan PID/folder crash recovery.
-- **Persistent multi-turn sessions**: `MemorySessionStore` and `JsonFileSessionStore` with native session resume and automatic bounded handoff when a native session expires.
-- **Embeddable everywhere**: mount as a Go `http.Handler`, spawn as a desktop sidecar (`-print-ready`), or drop `<agent-runtime-manager>` / `<agent-model-picker>` Web Components into any web app.
-
-## Supported CLIs
-
-| Runtime ID | CLI | Protocol | Tool Bridge | Usage Limits | 1-Click Install / Update |
-| --- | --- | --- | --- | --- | --- |
-| `antigravity-cli` | `agy` | ACP v1 (`agy acp`) | Loopback HTTP MCP | — | Antigravity App |
-| `claude-code-cli` | `claude` | `stream-json` + control protocol | Stdio `mcp_message` | `5-hour` & `Weekly` | `npm install -g @anthropic-ai/claude-code@latest` |
-| `codex-cli` | `codex` | App Server JSON-RPC | Loopback HTTP MCP | `account/rateLimits/read` | `npm install -g @openai/codex@latest` |
-| `opencode-cli` | `opencode` | Local HTTP (`v2.1+`) | Loopback HTTP MCP | — | `npm install -g opencode-ai@latest` / `opencode upgrade --major` |
-| `agent.<pub>.<pkg>.<id>` | Any ACP v1 CLI | ACP v1 (`RegisterAcpAgent`) | Loopback HTTP MCP | — | Custom |
+Repo: `github.com/duinch-ai/agent-runtime`
 
 ---
 
-## Quick Start
+## Supported Runtimes
+
+| Runtime ID | CLI | Protocol | Multi-Account & Quota | Auto Install / Update |
+| --- | --- | --- | --- | --- |
+| `antigravity-cli` | `agy` | ACP v1 (`agy acp`) | Keychain vault + `5h`/`7d` quota | Antigravity App |
+| `claude-code-cli` | `claude` | `stream-json` + control | Vault symlink + Keychain + `5h`/`7d` | `npm install -g @anthropic-ai/claude-code@latest` |
+| `codex-cli` | `codex` | App Server JSON-RPC | Vault symlink + `account/rateLimits/read` | `npm install -g @openai/codex@latest` |
+| `opencode-cli` | `opencode` | Local HTTP (`v2.1+`) | Vault symlink | `npm install -g opencode-ai@latest` |
+| `agent.<pub>.<pkg>.<id>` | Any ACP CLI | ACP v1 (`core.RegisterACP`) | Isolated `XDG_*` env | Custom |
+
+---
+
+## Choose Your Mode
+
+| Use Case | What to Run / Import | Dependencies |
+| --- | --- | --- |
+| **1. Go library (Core only: ACP, drivers, sessions, accounts)** | `import "github.com/duinch-ai/agent-runtime/core"` | Pure Go stdlib |
+| **2. Go library + Embedded Web UI** | `import "github.com/duinch-ai/agent-runtime/ui"` | Pure Go stdlib |
+| **3. Headless server / SSH / Docker (+ optional remote tunnel)** | `go run ./cmd/web-ui --headless` | Pure Go (`CGO_ENABLED=0`) |
+| **4. Desktop System Tray app (macOS, Windows, Linux)** | `go run ./cmd/tray` | `fyne.io/systray` |
+| **5. Non-Go apps (Electron, Tauri, Python, Node.js, Flutter)** | Sidecar binary `cmd/agent-runtime-sdk` (`-print-ready`) + REST/SSE API + Web Components | Any language (HTTP + SSE) |
+
+---
+
+## 1. Go Library Integration
 
 ```bash
-# Run unit & HTTP API tests
-go test -v ./...
-
-# Launch the local Coding Agents Manager UI
-go run ./cmd/web-ui
-# Open http://127.0.0.1:4317
-
-# Run live CLI examples against locally installed `agy` (or `claude-code-cli` / `codex-cli` / `opencode-cli`)
-go run ./cmd/sealed-task antigravity-cli
-go run ./cmd/cli-chat antigravity-cli "Check the app status"
-
-# Build cross-platform SDK binaries + JS/TS Web SDK into dist/
-./scripts/build-sdk.sh
+go get github.com/duinch-ai/agent-runtime@latest
 ```
 
----
+### 1.1 Core Only (ACP, CLI Drivers, Sessions, Multi-Account)
 
-## 1. Go Library SDK
-
-### 1.1 Mount the Embedded Web UI + REST/SSE API (1 line)
+Zero UI dependencies. Use this when your app only needs to discover/run agents or manage accounts programmatically.
 
 ```go
 package main
 
 import (
+	"context"
+	"fmt"
 	"log"
-	"net/http"
 
-	"agent-runtime-go/pkg/service"
-	"agent-runtime-go/pkg/types"
-	"agent-runtime-go/pkg/webui"
+	"github.com/duinch-ai/agent-runtime/core"
 )
 
 func main() {
-	svc := service.NewAgentRuntimeService(types.AgentHostConfig{
+	svc := core.New(core.HostConfig{
 		AppID:         "my-app",
-		AppName:       "My Studio",
+		AppName:       "My App",
 		DataDirectory: "/tmp/my-app-agents",
-	}, nil)
+	})
 	if err := svc.Init(); err != nil {
 		log.Fatal(err)
 	}
-	defer svc.Close(nil)
+	defer svc.Close(context.Background())
 
-	ui := webui.NewServer(svc, webui.Options{
-		AuthToken:      "my-secret-token", // optional; omit for no auth
+	// List installed runtimes & active accounts
+	statuses, err := svc.ListRuntimes(context.Background(), false)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, st := range statuses {
+		fmt.Printf("%s installed=%v auth=%s\n", st.ID, st.Installed, st.Auth.Status)
+	}
+
+	// Register a custom ACP v1 CLI runtime
+	core.RegisterACP(core.RuntimeDefinition{
+		ID:       "agent.acme.cli.custom",
+		Name:     "Custom Agent",
+		Binaries: []string{"my-agent"},
+		ACP:      &core.AcpRuntimeConfig{Args: []string{"acp"}, HttpMcp: true},
+	})
+}
+```
+
+### 1.2 Core + Embedded Web UI (`http.Handler`)
+
+Mount the full dark-mode dashboard and REST/SSE API into any Go HTTP server:
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+
+	"github.com/duinch-ai/agent-runtime/core"
+	"github.com/duinch-ai/agent-runtime/ui"
+)
+
+func main() {
+	svc := core.New(core.HostConfig{
+		AppID:         "my-app",
+		AppName:       "My Studio",
+		DataDirectory: "/tmp/my-app-agents",
+	})
+	if err := svc.Init(); err != nil {
+		log.Fatal(err)
+	}
+	defer svc.Close(context.Background())
+
+	handler := ui.Handler(svc, ui.Options{
+		AuthToken:      "optional-secret-token",
 		AllowedOrigins: []string{"http://localhost:3000"},
 	})
 
 	mux := http.NewServeMux()
-	// Mount at root or any subpath:
-	mux.Handle("/agents/", http.StripPrefix("/agents", ui.Handler()))
+	mux.Handle("/agents/", http.StripPrefix("/agents", handler))
 	log.Fatal(http.ListenAndServe("127.0.0.1:8080", mux))
 }
 ```
 
-### 1.2 Multi-Turn Session with Custom MCP Tools & Streaming
-
-```go
-ctx := context.Background()
-
-// 1. Discover runtimes & models
-models, err := svc.GetModels(ctx, types.RuntimeAntigravity, false)
-if err != nil || len(models) == 0 {
-	log.Fatal("no models available")
-}
-
-// 2. Create a persistent session with custom host tools
-sess, err := svc.CreateSession(service.CreateSessionRequest{
-	ID:            "chat-001", // reuse ID to resume across restarts
-	Runtime:       types.RuntimeAntigravity,
-	Model:         models[0].ID,
-	WorkspacePath: "/path/to/workspace",
-	Store:         session.NewJsonFileSessionStore("/tmp/my-app-agents/sessions"),
-	Tools: []types.AgentToolDefinition{
-		{
-			Name:        "get_app_status",
-			Description: "Returns host application health.",
-			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
-			Execute: func(_ context.Context, _ string, _ map[string]any) (types.NativeToolResult, error) {
-				return types.NativeToolResult{
-					Content: []types.NativeContentBlock{{Type: "text", Text: `{"status":"healthy"}`}},
-				}, nil
-			},
-		},
-	},
-	OnEvent: func(ev session.AgentSessionEvent) {
-		switch ev.Type {
-		case "text_delta":
-			fmt.Print(ev.Delta)
-		case "tool_started":
-			fmt.Printf("\n[tool] %s\n", ev.CallID)
-		}
-	},
-})
-defer sess.Dispose(ctx)
-
-res, err := sess.Send(ctx, "Check app status and summarize in one sentence.", session.SendOptions{})
-```
-
-### 1.3 Sealed One-Off Turn (`RunOnce`)
-
-Run an isolated turn outside any conversation with only your custom tools:
-
-```go
-res, err := svc.RunOnce(ctx, service.RunOnceRequest{
-	Runtime:      types.RuntimeAntigravity,
-	Model:        "gemini-4-carbon",
-	Instructions: "Always call ping and return only its output.",
-	Prompt:       "Run ping now.",
-	Tools: []types.AgentToolDefinition{
-		{
-			Name:        "ping",
-			Description: "Echoes pong",
-			Parameters: map[string]any{
-				"type":       "object",
-				"properties": map[string]any{"message": map[string]any{"type": "string"}},
-				"required":   []string{"message"},
-			},
-			Execute: func(_ context.Context, _ string, params map[string]any) (types.NativeToolResult, error) {
-				return types.NativeToolResult{
-					Content: []types.NativeContentBlock{{Type: "text", Text: fmt.Sprintf("PONG:%v", params["message"])}},
-				}, nil
-			},
-		},
-	},
-})
-```
-
-### 1.4 Registering a Custom ACP v1 CLI
-
-```go
-discovery.RegisterAcpAgent(discovery.AgentRuntimeDefinition{
-	ID:          "agent.acme.cli.helper",
-	Name:        "Acme Helper",
-	Binaries:    []string{"acme-helper"},
-	VersionArgs: []string{"--version"},
-	ACP: &discovery.AcpRuntimeConfig{
-		Args:    []string{"acp"},
-		HttpMcp: true,
-	},
-})
-```
-
 ---
 
-## 2. Desktop Sidecar SDK (Electron / Tauri / Flutter / Native)
+## 2. Headless Web GUI (Servers, SSH, Docker)
 
-Build standalone binaries for macOS (arm64/amd64), Linux (amd64/arm64), and Windows (amd64):
+Quick install (macOS / Linux):
 
 ```bash
-./scripts/build-sdk.sh
-# Outputs:
-#   dist/bin/agent-runtime-sdk-darwin-arm64
-#   dist/bin/agent-runtime-sdk-darwin-amd64
-#   dist/bin/agent-runtime-sdk-linux-arm64
-#   dist/bin/agent-runtime-sdk-linux-amd64
-#   dist/bin/agent-runtime-sdk-windows-amd64.exe
-#   dist/sdk/agent-runtime.js
-#   dist/sdk/model-picker.js
-#   dist/sdk/agent-runtime.d.ts
+curl -fsSL https://raw.githubusercontent.com/duinch-ai/agent-runtime/main/scripts/install.sh | bash
 ```
 
-### Sidecar CLI Flags (`agent-runtime-sdk serve`)
+Or run from source without opening a local browser (`CGO_ENABLED=0` compatible):
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `-addr` | `127.0.0.1:0` (with `-print-ready`) or `127.0.0.1:4317` | HTTP listen address |
-| `-data` | `~/.agent-runtime-go` | Directory for settings, preferences, and session state |
-| `-app-id` | `agent-runtime-sdk` | Host app machine ID (MCP server name & ACP clientInfo) |
-| `-app-name` | `Agent Runtime Manager` | Host app display name |
-| `-token` | `""` | API auth token (`auto` generates a cryptographically random token) |
-| `-origins` | `*` | Comma-separated CORS allowed origins |
-| `-print-ready` | `false` | Prints a single JSON ready line on `stdout` once listening |
+```bash
+# Local headless
+go run ./cmd/web-ui --headless
 
-### Electron / Node.js Sidecar Example
+# Listen on LAN / VPS with auth token
+go run ./cmd/web-ui --headless --addr 0.0.0.0:4317 --token my-secret
 
-```ts
-import { spawn } from "node:child_process";
-import readline from "node:readline";
+# Headless + instant HTTPS remote access via Cloudflare Quick Tunnel
+# (auto-generates a secure ?token=... if --token is omitted)
+go run ./cmd/web-ui --headless --tunnel
+```
 
-const child = spawn("./dist/bin/agent-runtime-sdk-darwin-arm64", [
-  "serve",
-  "-token", "auto",
-  "-print-ready",
-]);
+**Flags (`cmd/web-ui`):**
+- `--addr`: HTTP listen address (default `127.0.0.1:4317`)
+- `--data`: data directory for profiles, settings, and sessions (default `~/.agent-runtime-go`)
+- `--headless`: do not auto-open a browser window
+- `--token`: Bearer/query auth token (or `AGENT_RUNTIME_TOKEN` env var)
+- `--tunnel`: expose locally over `https://*.trycloudflare.com` (requires `cloudflared` in `PATH`)
 
-const rl = readline.createInterface({ input: child.stdout });
-rl.once("line", (line) => {
-  const ready = JSON.parse(line);
-  // ready = { url, token, uiUrl, sdkUrl, pickerUrl, version }
-  // Open ready.uiUrl in a BrowserWindow, WebView, or <iframe>!
-  console.log("Sidecar ready:", ready.uiUrl);
-});
+---
 
-process.on("exit", () => child.kill("SIGTERM"));
+## 3. Desktop System Tray App (macOS, Windows, Linux)
+
+Runs the local manager in the background with a native tray icon and menu (**Open Web UI**, **Copy Local URL**, **Start/Stop Remote Tunnel**, **Copy Remote URL**, **Quit**):
+
+```bash
+go run ./cmd/tray
+
+# Start with Remote Tunnel enabled immediately
+go run ./cmd/tray --tunnel
 ```
 
 ---
 
-## 3. Web App SDK (React / Vue / Next.js / HTML)
+## 4. Non-Go Apps (Sidecar + HTTP/SSE + Web Components)
 
-Load the Web Components directly from the running sidecar (or copy `dist/sdk/*` into your project):
+For **Electron, Tauri, Node.js, Python, Flutter, or Web apps**:
 
-```html
-<script src="http://127.0.0.1:4317/sdk/agent-runtime.js"></script>
-<script src="http://127.0.0.1:4317/sdk/model-picker.js"></script>
-
-<!-- 1. Full Coding Agents Settings UI (embed mode: transparent background, no outer padding) -->
-<agent-runtime-manager
-  base-url="http://127.0.0.1:4317"
-  token="YOUR_TOKEN"
-  height="640px"
-></agent-runtime-manager>
-
-<!-- 2. Compact Model Picker for your chat input bar -->
-<agent-model-picker
-  id="picker"
-  base-url="http://127.0.0.1:4317"
-></agent-model-picker>
-
-<script>
-  // Listen to model + reasoning changes from <agent-model-picker>
-  document.getElementById("picker").addEventListener("change", (e) => {
-    console.log("Active selection:", e.detail);
-    // { runtime: "antigravity-cli", model: "gemini-4-neon", reasoningLevel: "high" }
-  });
-
-  // Or call the typed JS client directly
-  const client = new window.AgentRuntimeClient("http://127.0.0.1:4317", {
-    token: "YOUR_TOKEN",
-  });
-  const { runtimes } = await client.listRuntimes();
-  const { models } = await client.getAllModels();
-  await client.testRuntime("antigravity-cli", {
-    model: "gemini-4-neon",
-    reasoningLevel: "medium",
-    prompt: "Hello!",
-  }, (event, data) => console.log(event, data));
-</script>
-```
-
-### Theming `<agent-model-picker>` via CSS Variables
-
-```css
-agent-model-picker {
-  --arm-surface: #1d1d20;
-  --arm-hover: #252529;
-  --arm-border: rgba(255, 255, 255, 0.12);
-  --arm-text: #f4f4f5;
-  --arm-accent: #3b82f6;
-}
-```
+1. **Spawn the sidecar binary** (`cmd/agent-runtime-sdk`):
+   ```bash
+   agent-runtime-sdk -port 0 -print-ready -token my-secret
+   # Prints JSON on stdout: {"port": 54321, "url": "http://127.0.0.1:54321"}
+   ```
+2. **Call the REST/SSE API** at `http://127.0.0.1:<port>/api/*` with `Authorization: Bearer <token>` (or `?token=<token>`):
+   - `GET /api/runtimes` — list all runtimes, install status, active accounts, and limits
+   - `GET /api/runtimes/{id}/profiles?refresh=1` — list accounts, priority order, `smartSort`, `autoSwitch`
+   - `POST /api/runtimes/{id}/profiles/{profileId}/switch` — switch active account
+   - `PUT /api/runtimes/{id}/profiles/smart-sort` — toggle `Smart sort` (`{"enabled": true}`)
+   - `PUT /api/runtimes/{id}/profiles/auto-switch` — toggle `Auto switch` (`{"enabled": true}`)
+   - `PUT /api/runtimes/{id}/profiles/order` — manual priority order (`{"order": [...]}`)
+   - `POST /api/runtimes/{id}/install` — SSE stream for 1-click CLI install/update
+   - `POST /api/runtimes/{id}/login` — SSE stream for interactive CLI sign-in
+3. **Or embed the Web Components** served from `/sdk/agent-runtime.js` and `/sdk/model-picker.js`:
+   ```html
+   <script type="module" src="http://127.0.0.1:4317/sdk/agent-runtime.js"></script>
+   <agent-runtime-manager api-base="http://127.0.0.1:4317" auth-token="my-secret"></agent-runtime-manager>
+   ```
 
 ---
 
-## 4. HTTP REST & SSE API Reference
+## Build & Test
 
-When `AuthToken` is configured, pass `Authorization: Bearer <token>` (or `?token=<token>` for iframe/WebView/SSE).
+```bash
+# Run test suite
+go test ./test/...
 
-| Method & Path | Description |
-| --- | --- |
-| `GET /` | Embedded dark-mode Settings UI (`?embed=1` removes outer padding & uses transparent background) |
-| `GET /sdk/agent-runtime.js` | `AgentRuntimeClient` + `<agent-runtime-manager>` Web Component |
-| `GET /sdk/model-picker.js` | `<agent-model-picker>` Web Component |
-| `GET /sdk/agent-runtime.d.ts` | TypeScript declarations |
-| `GET /api/runtimes?recheck=false` | List all runtimes with version, auth, usage limits, diagnostics, and per-runtime default model |
-| `PATCH /api/runtimes/{id}` | Update `enabled`, `permissionMode`, or absolute `binaryPath` |
-| `POST /api/runtimes/{id}/default` | Set the global default runtime |
-| `GET /api/runtimes/{id}/models?recheck=false` | Probe models for a specific runtime (also infers `signed-in`/`signed-out` for ACP CLIs) |
-| `GET /api/models?recheck=false` | Aggregate models across all currently enabled runtimes |
-| `GET /api/selection` | Read active `{ runtime, model, reasoningLevel }` |
-| `PUT /api/selection` | Save active `{ runtime, model, reasoningLevel }` and update that runtime's default model |
-| `POST /api/runtimes/{id}/install` | **SSE**: Run install or update (`{"action":"install"|"update"}`), stream ANSI-stripped logs, and recheck |
-| `POST /api/runtimes/{id}/test` | **SSE**: Run a read-only test turn with MCP tool bridge (`{"model","reasoningLevel","prompt"}`) |
-| `POST /api/runtimes/acp` | Register a custom ACP v1 CLI (`id`, `name`, `binary`, `args`, `httpMcp`, `loginCommand`) |
-| `DELETE /api/runtimes/acp/{id}` | Unregister a custom ACP v1 CLI |
+# Build all binaries for current OS
+go build ./cmd/web-ui
+go build ./cmd/tray
+go build ./cmd/agent-runtime-sdk
 
----
+# Cross-compile headless Web UI for Linux
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o agent-runtime-web ./cmd/web-ui
 
-## Architecture
-
-```text
-pkg/
-├── types/       # AgentHostConfig, runtime contracts, AgentToolDefinition, DriverContext
-├── skills/      # Skill staging, $skill mention parsing, project skill discovery
-├── bridge/      # MCP ToolBridge + zero-dependency loopback HTTP server
-├── process/     # AgentProcess, JsonRpcProcess, process-group tree kill, orphan recovery
-├── drivers/     # AcpDriver, Antigravity (agy), ClaudeCodeDriver, CodexDriver, OpenCodeDriver
-├── discovery/   # CLI definitions, PATH + login-shell discovery, version/auth/model/limits probes, settings store
-├── session/     # AgentSession (resume + bounded handoff + event stream) + Memory/JSON SessionStore
-├── service/     # AgentRuntimeService facade
-└── webui/       # Embedded dark-mode Web UI (//go:embed) + REST/SSE API + /sdk/ Web Components
-cmd/
-├── agent-runtime-sdk/ # Cross-platform sidecar SDK binary (serve -print-ready)
-├── web-ui/            # Local web dashboard (default http://127.0.0.1:4317)
-├── sealed-task/       # Sealed one-off turn example
-└── cli-chat/          # Multi-turn session + tool call example
-scripts/
-└── build-sdk.sh       # Builds dist/bin/* (macOS/Linux/Windows) + dist/sdk/* (JS + .d.ts)
+# Cross-compile System Tray for Windows
+GOOS=windows GOARCH=amd64 go build -ldflags "-H=windowsgui" -o agent-runtime-tray.exe ./cmd/tray
 ```

@@ -3,8 +3,10 @@ package webui
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,14 +17,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"agent-runtime-go/pkg/discovery"
-	"agent-runtime-go/pkg/service"
-	"agent-runtime-go/pkg/session"
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/discovery"
+	"github.com/duinch-ai/agent-runtime/pkg/service"
+	"github.com/duinch-ai/agent-runtime/pkg/session"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 //go:embed static
@@ -43,12 +46,19 @@ type uiPrefs struct {
 	DefaultRuntime types.AgentRuntimeID                    `json:"defaultRuntime,omitempty"`
 	Selection      *ModelSelection                         `json:"selection,omitempty"`
 	RuntimeModels  map[types.AgentRuntimeID]RuntimeModelPref `json:"runtimeModels,omitempty"`
+	// AppEnabled stores per-host-app runtime enabled/disabled overrides (scoped by appId).
+	AppEnabled map[string]map[types.AgentRuntimeID]bool `json:"appEnabled,omitempty"`
 }
 
 type RuntimeView struct {
 	types.AgentRuntimeStatus
 	PermissionModes       []types.AgentPermissionMode `json:"permissionModes"`
+	CliCommand            string                      `json:"cliCommand,omitempty"`
 	LoginCommand          string                      `json:"loginCommand,omitempty"`
+	EffectiveLoginCommand string                      `json:"effectiveLoginCommand,omitempty"`
+	ProfilesCount         int                         `json:"profilesCount"`
+	Profiles              []types.AgentLoginProfile   `json:"profiles,omitempty"`
+	SupportsVault         bool                        `json:"supportsVault"`
 	InstallURL            string                      `json:"installUrl,omitempty"`
 	InstallCommand        string                      `json:"installCommand,omitempty"`
 	UpdateCommand         string                      `json:"updateCommand,omitempty"`
@@ -65,16 +75,21 @@ type Options struct {
 	AuthToken string
 	// AllowedOrigins restricts CORS origins for /api/* and /sdk/*. Defaults to "*" when empty.
 	AllowedOrigins []string
+	// AppID, when non-empty, scopes runtime enable/disable toggles to this host app.
+	// When empty (standalone mode), runtime toggling is disabled unless a request provides X-Agent-App-ID or ?app=.
+	AppID string
 }
 
 // Server exposes a self-contained HTTP API and embedded SPA for managing agent runtimes.
 type Server struct {
-	svc       *service.AgentRuntimeService
-	opts      Options
-	prefsPath string
-	mu        sync.Mutex
-	prefs     uiPrefs
-	mux       *http.ServeMux
+	svc         *service.AgentRuntimeService
+	opts        Options
+	prefsPath   string
+	mu          sync.Mutex
+	prefs       uiPrefs
+	loginMu     sync.Mutex
+	loginInputs map[string]io.WriteCloser
+	mux         *http.ServeMux
 }
 
 func NewServer(svc *service.AgentRuntimeService, opts ...Options) *Server {
@@ -83,10 +98,11 @@ func NewServer(svc *service.AgentRuntimeService, opts ...Options) *Server {
 		o = opts[0]
 	}
 	s := &Server{
-		svc:       svc,
-		opts:      o,
-		prefsPath: filepath.Join(svc.Host.DataDirectory, "ui-prefs.json"),
-		mux:       http.NewServeMux(),
+		svc:         svc,
+		opts:        o,
+		prefsPath:   filepath.Join(svc.Host.DataDirectory, "ui-prefs.json"),
+		loginInputs: make(map[string]io.WriteCloser),
+		mux:         http.NewServeMux(),
 	}
 	s.loadPrefs()
 	s.routes()
@@ -113,7 +129,7 @@ func (s *Server) Handler() http.Handler {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Agent-App-ID")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return
@@ -124,6 +140,9 @@ func (s *Server) Handler() http.Handler {
 				writeError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
+		}
+		if !isAPI {
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 		}
 		s.mux.ServeHTTP(w, r)
 	})
@@ -180,6 +199,7 @@ func (s *Server) getSelection() *ModelSelection {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/runtimes", s.handleListRuntimes)
+	s.mux.HandleFunc("GET /api/runtimes/stream", s.handleStreamRuntimes)
 	s.mux.HandleFunc("PATCH /api/runtimes/{id}", s.handleUpdateRuntime)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/default", s.handleSetDefault)
 	s.mux.HandleFunc("GET /api/runtimes/{id}/models", s.handleGetModels)
@@ -188,6 +208,20 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/selection", s.handlePutSelection)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/test", s.handleTestRuntime)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/install", s.handleInstallRuntime)
+	s.mux.HandleFunc("POST /api/runtimes/{id}/login", s.handleLoginRuntime)
+	s.mux.HandleFunc("POST /api/login/{loginId}/input", s.handleLoginInput)
+	s.mux.HandleFunc("GET /api/runtimes/{id}/profiles", s.handleListProfiles)
+	s.mux.HandleFunc("POST /api/runtimes/{id}/profiles", s.handleCreateProfile)
+	s.mux.HandleFunc("POST /api/runtimes/{id}/profiles/capture", s.handleCaptureProfile)
+	s.mux.HandleFunc("PUT /api/runtimes/{id}/profiles/auto-switch", s.handleSetAutoSwitch)
+	s.mux.HandleFunc("PUT /api/runtimes/{id}/profiles/smart-sort", s.handleSetSmartSort)
+	s.mux.HandleFunc("PUT /api/runtimes/{id}/profiles/order", s.handleReorderProfiles)
+	s.mux.HandleFunc("PATCH /api/runtimes/{id}/profiles/{profileId}", s.handleUpdateProfile)
+	s.mux.HandleFunc("DELETE /api/runtimes/{id}/profiles/{profileId}", s.handleDeleteProfile)
+	s.mux.HandleFunc("POST /api/runtimes/{id}/profiles/{profileId}/switch", s.handleSwitchProfile)
+	s.mux.HandleFunc("POST /api/runtimes/{id}/profiles/{profileId}/logout", s.handleLogoutProfile)
+	s.mux.HandleFunc("GET /api/login-history", s.handleGetLoginHistory)
+	s.mux.HandleFunc("DELETE /api/login-history", s.handleClearLoginHistory)
 	s.mux.HandleFunc("POST /api/runtimes/acp", s.handleRegisterAcp)
 	s.mux.HandleFunc("DELETE /api/runtimes/acp/{id}", s.handleUnregisterAcp)
 
@@ -199,7 +233,45 @@ func (s *Server) routes() {
 	s.mux.Handle("/", fileServer)
 }
 
+var validAppIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+func (s *Server) resolveAppID(r *http.Request) string {
+	candidates := []string{
+		strings.TrimSpace(r.Header.Get("X-Agent-App-ID")),
+		strings.TrimSpace(r.URL.Query().Get("app")),
+		strings.TrimSpace(s.opts.AppID),
+	}
+	for _, c := range candidates {
+		if c != "" && validAppIDRe.MatchString(c) {
+			return c
+		}
+	}
+	return ""
+}
+
+func (s *Server) isEnabledForApp(id types.AgentRuntimeID, installed bool, appID string) bool {
+	if !installed {
+		return false
+	}
+	if appID == "" {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if overrides, ok := s.prefs.AppEnabled[appID]; ok {
+		if enabled, exists := overrides[id]; exists {
+			return enabled
+		}
+	}
+	return true
+}
+
 func (s *Server) toView(st types.AgentRuntimeStatus) RuntimeView {
+	return s.toViewForApp(st, s.opts.AppID)
+}
+
+func (s *Server) toViewForApp(st types.AgentRuntimeStatus, appID string) RuntimeView {
+	st.Enabled = s.isEnabledForApp(st.ID, st.Installed, appID)
 	def, _ := discovery.FindAgentRuntimeDefinition(st.ID)
 	updateAvail := false
 	if st.Installed && st.Version != "" && def.TestedVersion != "" {
@@ -210,10 +282,20 @@ func (s *Server) toView(st types.AgentRuntimeStatus) RuntimeView {
 	s.mu.Lock()
 	rmPref := s.prefs.RuntimeModels[st.ID]
 	s.mu.Unlock()
+	profs := s.svc.ListProfiles(st.ID)
+	cliCmd := ""
+	if len(def.Binaries) > 0 {
+		cliCmd = def.Binaries[0]
+	}
 	return RuntimeView{
 		AgentRuntimeStatus:    st,
 		PermissionModes:       types.AgentPermissionModes(st.ID),
+		CliCommand:            cliCmd,
 		LoginCommand:          def.LoginCommand,
+		EffectiveLoginCommand: s.svc.ProfileLoginCommand(st.ID, st.ActiveProfileID),
+		ProfilesCount:         len(profs),
+		Profiles:              profs,
+		SupportsVault:         discovery.SupportsHostVault(st.ID),
 		InstallURL:            def.InstallURL,
 		InstallCommand:        strings.Join(def.InstallCommand, " "),
 		UpdateCommand:         strings.Join(def.UpdateCommand, " "),
@@ -227,6 +309,7 @@ func (s *Server) toView(st types.AgentRuntimeStatus) RuntimeView {
 
 func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
 	recheck := r.URL.Query().Get("recheck") == "true"
+	appID := s.resolveAppID(r)
 	statuses, err := s.svc.ListRuntimes(r.Context(), recheck)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -234,17 +317,75 @@ func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
 	}
 	views := make([]RuntimeView, 0, len(statuses))
 	for _, st := range statuses {
-		views = append(views, s.toView(st))
+		views = append(views, s.toViewForApp(st, appID))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"runtimes":  views,
 		"selection": s.getSelection(),
-		"host": map[string]string{
-			"appName": s.svc.Host.AppName,
-			"os":      runtime.GOOS,
-			"arch":    runtime.GOARCH,
+		"host": map[string]any{
+			"appName":     s.svc.Host.AppName,
+			"os":          runtime.GOOS,
+			"arch":        runtime.GOARCH,
+			"scopedApp":   appID,
+			"allowToggle": appID != "",
 		},
 	})
+}
+
+func (s *Server) handleStreamRuntimes(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		s.handleListRuntimes(w, r)
+		return
+	}
+	recheck := r.URL.Query().Get("recheck") == "true"
+	appID := s.resolveAppID(r)
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	var writeMu sync.Mutex
+	sendSSE := func(event string, payload any) {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
+		flusher.Flush()
+	}
+
+	ids := discovery.AgentRuntimeIDs()
+	sendSSE("meta", map[string]any{
+		"order":     ids,
+		"selection": s.getSelection(),
+		"host": map[string]any{
+			"appName":     s.svc.Host.AppName,
+			"os":          runtime.GOOS,
+			"arch":        runtime.GOARCH,
+			"scopedApp":   appID,
+			"allowToggle": appID != "",
+		},
+	})
+
+	var wg sync.WaitGroup
+	for _, rtID := range ids {
+		wg.Add(1)
+		go func(id types.AgentRuntimeID) {
+			defer wg.Done()
+			st, err := s.svc.Status(r.Context(), id, recheck)
+			if err != nil {
+				sendSSE("runtime_error", map[string]any{"id": id, "error": err.Error()})
+				return
+			}
+			sendSSE("runtime", s.toViewForApp(st, appID))
+		}(rtID)
+	}
+	wg.Wait()
+	sendSSE("done", map[string]any{"ok": true})
 }
 
 func (s *Server) handleUpdateRuntime(w http.ResponseWriter, r *http.Request) {
@@ -258,12 +399,40 @@ func (s *Server) handleUpdateRuntime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	st, err := s.svc.UpdateRuntime(r.Context(), id, req)
+	appID := s.resolveAppID(r)
+	if req.Enabled != nil {
+		if appID == "" {
+			writeError(w, http.StatusForbidden, "toggling agents is only available when embedded in a host app")
+			return
+		}
+		s.mu.Lock()
+		if s.prefs.AppEnabled == nil {
+			s.prefs.AppEnabled = make(map[string]map[types.AgentRuntimeID]bool)
+		}
+		if s.prefs.AppEnabled[appID] == nil {
+			s.prefs.AppEnabled[appID] = make(map[types.AgentRuntimeID]bool)
+		}
+		s.prefs.AppEnabled[appID][id] = *req.Enabled
+		s.savePrefsLocked()
+		s.mu.Unlock()
+		// Keep enabled state strictly scoped to appID; do not mutate global runtime settings.
+		req.Enabled = nil
+	}
+
+	var (
+		st  types.AgentRuntimeStatus
+		err error
+	)
+	if req.PermissionMode != nil || req.BinaryPath != nil {
+		st, err = s.svc.UpdateRuntime(r.Context(), id, req)
+	} else {
+		st, err = s.svc.Status(r.Context(), id, false)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toView(st))
+	writeJSON(w, http.StatusOK, s.toViewForApp(st, appID))
 }
 
 func (s *Server) handleSetDefault(w http.ResponseWriter, r *http.Request) {
@@ -338,11 +507,19 @@ func (s *Server) handlePutSelection(w http.ResponseWriter, r *http.Request) {
 	}
 	sel.Model = strings.TrimSpace(sel.Model)
 	sel.ReasoningLevel = strings.TrimSpace(sel.ReasoningLevel)
-	if sel.Model == "" {
-		writeError(w, http.StatusBadRequest, "model is required")
+	s.mu.Lock()
+	if sel.Model == "" || strings.EqualFold(sel.Model, "auto") {
+		sel.Model = ""
+		sel.ReasoningLevel = ""
+		delete(s.prefs.RuntimeModels, sel.Runtime)
+		if s.prefs.Selection != nil && s.prefs.Selection.Runtime == sel.Runtime {
+			s.prefs.Selection = nil
+		}
+		s.savePrefsLocked()
+		s.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"selection": s.getSelection()})
 		return
 	}
-	s.mu.Lock()
 	s.prefs.Selection = &sel
 	if s.prefs.RuntimeModels == nil {
 		s.prefs.RuntimeModels = make(map[types.AgentRuntimeID]RuntimeModelPref)
@@ -592,60 +769,78 @@ func (s *Server) handleInstallRuntime(w http.ResponseWriter, r *http.Request) {
 
 	sendSSE("log", map[string]string{"line": "$ " + strings.Join(cmdArgs, " ")})
 
-	cmd := exec.CommandContext(r.Context(), exePath, cmdArgs[1:]...)
-	env := os.Environ()
-	updatedEnv := make([]string, 0, len(env)+1)
-	pathSet := false
-	for _, kv := range env {
-		if strings.HasPrefix(kv, "PATH=") {
+	runInstallCmd := func(args []string) (error, string) {
+		c := exec.CommandContext(r.Context(), exePath, args[1:]...)
+		env := os.Environ()
+		updatedEnv := make([]string, 0, len(env)+1)
+		pathSet := false
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "PATH=") {
+				updatedEnv = append(updatedEnv, "PATH="+fullPath)
+				pathSet = true
+			} else {
+				updatedEnv = append(updatedEnv, kv)
+			}
+		}
+		if !pathSet {
 			updatedEnv = append(updatedEnv, "PATH="+fullPath)
-			pathSet = true
-		} else {
-			updatedEnv = append(updatedEnv, kv)
 		}
-	}
-	if !pathSet {
-		updatedEnv = append(updatedEnv, "PATH="+fullPath)
-	}
-	cmd.Env = updatedEnv
+		c.Env = updatedEnv
 
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		sendSSE("error", map[string]string{"message": err.Error()})
-		return
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		sendSSE("error", map[string]string{"message": err.Error()})
-		return
-	}
-	if err := cmd.Start(); err != nil {
-		sendSSE("error", map[string]string{"message": err.Error()})
-		return
-	}
+		stdout, err := c.StdoutPipe()
+		if err != nil {
+			return err, ""
+		}
+		stderr, err := c.StderrPipe()
+		if err != nil {
+			return err, ""
+		}
+		if err := c.Start(); err != nil {
+			return err, ""
+		}
 
-	var wg sync.WaitGroup
-	streamPipe := func(rd io.Reader) {
-		defer wg.Done()
-		reader := bufio.NewReaderSize(rd, 32*1024)
-		for {
-			line, rerr := reader.ReadString('\n')
-			if len(line) > 0 {
-				clean := ansiEscapeRe.ReplaceAllString(strings.TrimRight(line, "\r\n"), "")
-				sendSSE("log", map[string]string{"line": clean})
-			}
-			if rerr != nil {
-				return
+		var allowScriptsMu sync.Mutex
+		var allowScriptsFlag string
+		allowScriptsRe := regexp.MustCompile(`--allow-scripts=([a-zA-Z0-9_@./-]+)`)
+
+		var wg sync.WaitGroup
+		streamPipe := func(rd io.Reader) {
+			defer wg.Done()
+			reader := bufio.NewReaderSize(rd, 32*1024)
+			for {
+				line, rerr := reader.ReadString('\n')
+				if len(line) > 0 {
+					clean := ansiEscapeRe.ReplaceAllString(strings.TrimRight(line, "\r\n"), "")
+					if m := allowScriptsRe.FindString(clean); m != "" {
+						allowScriptsMu.Lock()
+						if allowScriptsFlag == "" {
+							allowScriptsFlag = m
+						}
+						allowScriptsMu.Unlock()
+					}
+					sendSSE("log", map[string]string{"line": clean})
+				}
+				if rerr != nil {
+					return
+				}
 			}
 		}
+		wg.Add(2)
+		go streamPipe(stdout)
+		go streamPipe(stderr)
+		wg.Wait()
+		return c.Wait(), allowScriptsFlag
 	}
-	wg.Add(2)
-	go streamPipe(stdout)
-	go streamPipe(stderr)
-	wg.Wait()
 
-	waitErr := cmd.Wait()
+	waitErr, allowFlag := runInstallCmd(cmdArgs)
 	st, statusErr := s.svc.Status(context.Background(), id, true)
+	if waitErr == nil && statusErr == nil && !st.Installed && cmdArgs[0] == "npm" && allowFlag != "" {
+		retryArgs := append([]string{cmdArgs[0], cmdArgs[1], allowFlag}, cmdArgs[2:]...)
+		sendSSE("log", map[string]string{"line": "$ " + strings.Join(retryArgs, " ")})
+		waitErr, _ = runInstallCmd(retryArgs)
+		st, statusErr = s.svc.Status(context.Background(), id, true)
+	}
+
 	var view *RuntimeView
 	if statusErr == nil {
 		v := s.toView(st)
@@ -659,10 +854,570 @@ func (s *Server) handleInstallRuntime(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if statusErr == nil && !st.Installed {
+		sendSSE("done", map[string]any{
+			"ok":      false,
+			"error":   fmt.Sprintf("%s install finished, but CLI binary was not found on PATH", def.Name),
+			"runtime": view,
+		})
+		return
+	}
 	sendSSE("done", map[string]any{
 		"ok":      true,
 		"runtime": view,
 	})
+}
+
+func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	if !types.IsAgentRuntimeID(id) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	if r.URL.Query().Get("refresh") == "1" {
+		s.svc.ProbeAllProfileLimits(r.Context(), id)
+	}
+	activeID := s.svc.Profiles.ActiveProfileID(id)
+	if activeID == "" {
+		activeID = types.SystemDefaultProfileID
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"runtime":            id,
+		"activeProfileId":    activeID,
+		"autoSwitch":         s.svc.Profiles.AutoSwitchEnabled(id),
+		"smartSort":          s.svc.Profiles.SmartSortEnabled(id),
+		"systemLabel":        s.svc.Profiles.SystemLabel(id),
+		"systemLimits":       s.svc.Profiles.SystemLimits(id),
+		"supportsVault":      discovery.SupportsHostVault(id),
+		"systemLoginCommand": s.svc.ProfileLoginCommand(id, types.SystemDefaultProfileID),
+		"profiles":           s.svc.ListProfiles(id),
+	})
+}
+
+func (s *Server) handleSetAutoSwitch(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	if !types.IsAgentRuntimeID(id) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	switched, err := s.svc.SetAutoSwitch(r.Context(), id, body.Enabled)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	activeID := s.svc.Profiles.ActiveProfileID(id)
+	if activeID == "" {
+		activeID = types.SystemDefaultProfileID
+	}
+	resp := map[string]any{
+		"runtime":         id,
+		"autoSwitch":      s.svc.Profiles.AutoSwitchEnabled(id),
+		"activeProfileId": activeID,
+		"profiles":        s.svc.ListProfiles(id),
+	}
+	if switched != nil {
+		resp["switchedTo"] = switched
+		if st, statusErr := s.svc.Status(r.Context(), id, true); statusErr == nil {
+			resp["runtimeView"] = s.toView(st)
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleSetSmartSort(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	if !types.IsAgentRuntimeID(id) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	switched, err := s.svc.SetSmartSort(r.Context(), id, body.Enabled)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	activeID := s.svc.Profiles.ActiveProfileID(id)
+	if activeID == "" {
+		activeID = types.SystemDefaultProfileID
+	}
+	resp := map[string]any{
+		"runtime":         id,
+		"smartSort":       s.svc.Profiles.SmartSortEnabled(id),
+		"activeProfileId": activeID,
+		"profiles":        s.svc.ListProfiles(id),
+	}
+	if switched != nil {
+		resp["switchedTo"] = switched
+		if st, statusErr := s.svc.Status(r.Context(), id, true); statusErr == nil {
+			resp["runtimeView"] = s.toView(st)
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleReorderProfiles(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	if !types.IsAgentRuntimeID(id) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	var body struct {
+		Order []string `json:"order"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if err := s.svc.ReorderProfiles(id, body.Order); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"runtime":  id,
+		"profiles": s.svc.ListProfiles(id),
+	})
+}
+
+func (s *Server) handleCaptureProfile(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	if !types.IsAgentRuntimeID(id) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	var req types.CaptureLoginProfileRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	prof, created, err := s.svc.CaptureProfile(r.Context(), id, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var view *RuntimeView
+	if st, err := s.svc.Status(r.Context(), id, req.Activate); err == nil {
+		v := s.toView(st)
+		view = &v
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, map[string]any{
+		"profile":  prof,
+		"created":  created,
+		"profiles": s.svc.ListProfiles(id),
+		"runtime":  view,
+	})
+}
+
+func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	if !types.IsAgentRuntimeID(id) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	var req types.CreateLoginProfileRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	prof, err := s.svc.CreateProfile(r.Context(), id, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var view *RuntimeView
+	if req.Activate {
+		if st, err := s.svc.Status(r.Context(), id, true); err == nil {
+			v := s.toView(st)
+			view = &v
+		}
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"profile":  prof,
+		"profiles": s.svc.ListProfiles(id),
+		"runtime":  view,
+	})
+}
+
+func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	profileID := r.PathValue("profileId")
+	if !types.IsAgentRuntimeID(id) || profileID == "" {
+		writeError(w, http.StatusBadRequest, "invalid runtime or profile id")
+		return
+	}
+	var req types.UpdateLoginProfileRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	prof, err := s.svc.UpdateProfile(id, profileID, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var view *RuntimeView
+	if st, err := s.svc.Status(r.Context(), id, false); err == nil {
+		v := s.toView(st)
+		view = &v
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"profile":     prof,
+		"systemLabel": s.svc.Profiles.SystemLabel(id),
+		"profiles":    s.svc.ListProfiles(id),
+		"runtime":     view,
+	})
+}
+
+func (s *Server) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	profileID := r.PathValue("profileId")
+	if !types.IsAgentRuntimeID(id) || profileID == "" {
+		writeError(w, http.StatusBadRequest, "invalid runtime or profile id")
+		return
+	}
+	st, err := s.svc.DeleteProfile(r.Context(), id, profileID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"removed":  profileID,
+		"profiles": s.svc.ListProfiles(id),
+		"runtime":  s.toView(st),
+	})
+}
+
+func (s *Server) handleSwitchProfile(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	profileID := r.PathValue("profileId")
+	if !types.IsAgentRuntimeID(id) || profileID == "" {
+		writeError(w, http.StatusBadRequest, "invalid runtime or profile id")
+		return
+	}
+	st, err := s.svc.SwitchProfile(r.Context(), id, profileID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	activeID := st.ActiveProfileID
+	if activeID == "" {
+		activeID = types.SystemDefaultProfileID
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"activeProfileId": activeID,
+		"profiles":        s.svc.ListProfiles(id),
+		"runtime":         s.toView(st),
+	})
+}
+
+func (s *Server) handleLogoutProfile(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	profileID := r.PathValue("profileId")
+	if !types.IsAgentRuntimeID(id) || profileID == "" {
+		writeError(w, http.StatusBadRequest, "invalid runtime or profile id")
+		return
+	}
+	st, err := s.svc.LogoutProfile(r.Context(), id, profileID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"loggedOut": profileID,
+		"profiles":  s.svc.ListProfiles(id),
+		"runtime":   s.toView(st),
+	})
+}
+
+func (s *Server) handleGetLoginHistory(w http.ResponseWriter, r *http.Request) {
+	rtParam := strings.TrimSpace(r.URL.Query().Get("runtime"))
+	var rt types.AgentRuntimeID
+	if rtParam != "" {
+		rt = types.AgentRuntimeID(rtParam)
+		if !types.IsAgentRuntimeID(rt) {
+			writeError(w, http.StatusBadRequest, "invalid runtime id")
+			return
+		}
+	}
+	limit := 50
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		if n, err := strconv.Atoi(rawLimit); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	history := s.svc.LoginHistory(rt, limit)
+	if history == nil {
+		history = []types.AgentLoginHistoryEntry{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"history": history,
+	})
+}
+
+func (s *Server) handleClearLoginHistory(w http.ResponseWriter, r *http.Request) {
+	rtParam := strings.TrimSpace(r.URL.Query().Get("runtime"))
+	var rt types.AgentRuntimeID
+	if rtParam != "" {
+		rt = types.AgentRuntimeID(rtParam)
+		if !types.IsAgentRuntimeID(rt) {
+			writeError(w, http.StatusBadRequest, "invalid runtime id")
+			return
+		}
+	}
+	if err := s.svc.ClearLoginHistory(rt); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cleared": true})
+}
+
+var loginURLRe = regexp.MustCompile(`https?://[^\s"'<>]+`)
+
+func (s *Server) handleLoginRuntime(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	if !types.IsAgentRuntimeID(id) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	var body struct {
+		ProfileID string `json:"profileId"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	def, ok := discovery.FindAgentRuntimeDefinition(id)
+	if !ok || strings.TrimSpace(def.LoginCommand) == "" {
+		writeError(w, http.StatusBadRequest, "no login command configured for this runtime")
+		return
+	}
+	bin, err := discovery.ResolveBinary(id, s.svc.Settings.Get(id).BinaryPath, false)
+	if err != nil || bin == nil {
+		writeError(w, http.StatusBadRequest, def.Name+" CLI is not installed")
+		return
+	}
+
+	targetProfileID := strings.TrimSpace(body.ProfileID)
+	if targetProfileID == "" {
+		targetProfileID = s.svc.Profiles.ActiveProfileID(id)
+	}
+	profileName := "System Default"
+	if targetProfileID != "" && targetProfileID != types.SystemDefaultProfileID {
+		prof, exists := s.svc.Profiles.Get(id, targetProfileID)
+		if !exists {
+			writeError(w, http.StatusBadRequest, "profile not found: "+targetProfileID)
+			return
+		}
+		profileName = prof.Label
+	} else {
+		targetProfileID = types.SystemDefaultProfileID
+	}
+
+	if targetProfileID != "" && targetProfileID != types.SystemDefaultProfileID {
+		if err := s.svc.PrepareProfileLogin(id, targetProfileID); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	envMap, err := s.svc.BuildProfileEnv(id, bin.Path, targetProfileID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cmdArgs := strings.Fields(def.LoginCommand)
+	if len(cmdArgs) == 0 {
+		writeError(w, http.StatusBadRequest, "empty login command")
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	var sseMu sync.Mutex
+	sendSSE := func(event string, data any) {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return
+		}
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
+		flusher.Flush()
+	}
+
+	_ = s.svc.Profiles.RecordEvent(types.AgentLoginHistoryEntry{
+		Runtime:     id,
+		ProfileID:   targetProfileID,
+		ProfileName: profileName,
+		Event:       types.LoginEventLoginAttempt,
+		Note:        def.LoginCommand,
+	})
+
+	displayCmd := s.svc.ProfileLoginCommand(id, targetProfileID)
+	sendSSE("log", map[string]string{"line": "$ " + displayCmd})
+
+	cmd := exec.CommandContext(r.Context(), bin.Path, cmdArgs[1:]...)
+	envSlice := make([]string, 0, len(envMap))
+	for k, v := range envMap {
+		envSlice = append(envSlice, k+"="+v)
+	}
+	cmd.Env = envSlice
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		sendSSE("error", map[string]string{"message": err.Error()})
+		return
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		sendSSE("error", map[string]string{"message": err.Error()})
+		return
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		_ = stdin.Close()
+		sendSSE("error", map[string]string{"message": err.Error()})
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		sendSSE("error", map[string]string{"message": err.Error()})
+		return
+	}
+
+	var idBytes [8]byte
+	_, _ = rand.Read(idBytes[:])
+	loginID := hex.EncodeToString(idBytes[:])
+
+	s.loginMu.Lock()
+	s.loginInputs[loginID] = stdin
+	s.loginMu.Unlock()
+	defer func() {
+		s.loginMu.Lock()
+		delete(s.loginInputs, loginID)
+		s.loginMu.Unlock()
+		_ = stdin.Close()
+	}()
+
+	sendSSE("started", map[string]string{"loginId": loginID})
+
+	var wg sync.WaitGroup
+	streamPipe := func(rd io.Reader) {
+		defer wg.Done()
+		buf := make([]byte, 4096)
+		for {
+			n, rerr := rd.Read(buf)
+			if n > 0 {
+				chunk := ansiEscapeRe.ReplaceAllString(string(buf[:n]), "")
+				chunk = strings.ReplaceAll(chunk, "\r\n", "\n")
+				chunk = strings.ReplaceAll(chunk, "\r", "\n")
+				sendSSE("chunk", map[string]string{"text": chunk})
+				if u := loginURLRe.FindString(chunk); u != "" {
+					sendSSE("url", map[string]string{"url": u})
+				}
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}
+	wg.Add(2)
+	go streamPipe(stdout)
+	go streamPipe(stderr)
+	wg.Wait()
+
+	waitErr := cmd.Wait()
+	if targetProfileID != "" && targetProfileID != types.SystemDefaultProfileID {
+		s.svc.FinalizeProfileLogin(id, targetProfileID)
+	}
+
+	// Recheck auth for the targeted profile
+	activeID := s.svc.Profiles.ActiveProfileID(id)
+	if activeID == "" {
+		activeID = types.SystemDefaultProfileID
+	}
+	var view *RuntimeView
+	if targetProfileID == activeID {
+		if st, statusErr := s.svc.Status(context.Background(), id, true); statusErr == nil {
+			v := s.toView(st)
+			view = &v
+		}
+	} else {
+		if prof, ok := s.svc.Profiles.Get(id, targetProfileID); !(id == types.RuntimeAntigravity && ok && prof.HasSnapshot) {
+			probeCtx, cancel := context.WithTimeout(context.Background(), discovery.ProbeTimeout)
+			auth := discovery.ProbeAuth(probeCtx, bin.Path, id, envMap)
+			cancel()
+			s.svc.Profiles.SyncAuth(id, targetProfileID, auth)
+		}
+		if st, statusErr := s.svc.Status(context.Background(), id, false); statusErr == nil {
+			v := s.toView(st)
+			view = &v
+		}
+	}
+
+	payload := map[string]any{
+		"ok":       waitErr == nil,
+		"runtime":  view,
+		"profiles": s.svc.ListProfiles(id),
+	}
+	if waitErr != nil {
+		payload["error"] = waitErr.Error()
+	}
+	sendSSE("done", payload)
+}
+
+func (s *Server) handleLoginInput(w http.ResponseWriter, r *http.Request) {
+	loginID := r.PathValue("loginId")
+	if loginID == "" {
+		writeError(w, http.StatusBadRequest, "missing login id")
+		return
+	}
+	var body struct {
+		Input string `json:"input"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	s.loginMu.Lock()
+	stdin, ok := s.loginInputs[loginID]
+	s.loginMu.Unlock()
+	if !ok {
+		writeError(w, http.StatusNotFound, "login session is no longer active")
+		return
+	}
+	text := body.Input
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	if _, err := io.WriteString(stdin, text); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sent": true})
 }
 
 var ansiEscapeRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)

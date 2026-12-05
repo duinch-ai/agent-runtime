@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"agent-runtime-go/pkg/process"
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/process"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 func randID() string {

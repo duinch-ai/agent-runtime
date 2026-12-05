@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 type BundledPath struct {
@@ -79,8 +79,8 @@ var BuiltInDefinitions = map[types.AgentRuntimeID]AgentRuntimeDefinition{
 		TestedVersion:  "2.1.0",
 		LoginCommand:   "opencode auth login",
 		InstallURL:     "https://opencode.ai/v2/docs/",
-		InstallCommand: []string{"npm", "install", "-g", "opencode-ai@latest"},
-		UpdateCommand:  []string{"opencode", "upgrade", "--major"},
+		InstallCommand: []string{"npm", "install", "-g", "@opencode/cli@latest"},
+		UpdateCommand:  []string{"npm", "install", "-g", "@opencode/cli@latest"},
 	},
 	types.RuntimeAntigravity: {
 		ID:            types.RuntimeAntigravity,

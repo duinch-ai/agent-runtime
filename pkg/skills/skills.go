@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"agent-runtime-go/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
 var stagedSkillsMap = map[types.AgentRuntimeID]string{

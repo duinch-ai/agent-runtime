@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"agent-runtime-go/pkg/service"
-	"agent-runtime-go/pkg/types"
-	"agent-runtime-go/pkg/webui"
+	"github.com/duinch-ai/agent-runtime/pkg/service"
+	"github.com/duinch-ai/agent-runtime/pkg/types"
+	"github.com/duinch-ai/agent-runtime/pkg/webui"
 )
 
 // Version is overridden at build time via -ldflags "-X main.Version=...".
