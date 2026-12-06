@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -61,6 +62,10 @@ type uiPrefs struct {
 	TunnelToken     string                                  `json:"tunnelToken,omitempty"`
 	TunnelPublicURL string                                  `json:"tunnelPublicUrl,omitempty"`
 	TunnelHistory   []TunnelTokenEntry                      `json:"tunnelHistory,omitempty"`
+	AccessTeam         string                                  `json:"accessTeam,omitempty"`
+	AccessEmails       []string                                `json:"accessAllowedEmails,omitempty"`
+	RemotePasswordHash string                                  `json:"remotePasswordHash,omitempty"`
+	RemoteTOTPSecret   string                                  `json:"remoteTotpSecret,omitempty"`
 	// AppEnabled stores per-host-app runtime enabled/disabled overrides (scoped by appId).
 	AppEnabled map[string]map[types.AgentRuntimeID]bool `json:"appEnabled,omitempty"`
 }
@@ -107,6 +112,7 @@ type Server struct {
 	tunnelMu     sync.Mutex
 	activeTunnel *tunnel.Tunnel
 	tunnelURL    string
+	cfAccess     *cfAccessVerifier
 	mux          *http.ServeMux
 }
 
@@ -120,6 +126,7 @@ func NewServer(svc *service.AgentRuntimeService, opts ...Options) *Server {
 		opts:        o,
 		prefsPath:   filepath.Join(svc.Host.DataDirectory, "ui-prefs.json"),
 		loginInputs: make(map[string]io.WriteCloser),
+		cfAccess:    newCFAccessVerifier(),
 		mux:         http.NewServeMux(),
 	}
 	s.loadPrefs()
@@ -153,7 +160,8 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if isAPI && s.opts.AuthToken != "" {
+		isAuthEndpoint := r.URL.Path == "/api/auth/status" || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout"
+		if isAPI && !isAuthEndpoint && s.opts.AuthToken != "" && !isLocalDirectRequest(r) {
 			if !s.authorized(r) {
 				writeError(w, http.StatusUnauthorized, "unauthorized")
 				return
@@ -166,17 +174,223 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+const authCookieName = "agent_runtime_token"
+
 func (s *Server) authorized(r *http.Request) bool {
 	presented := ""
 	if auth := r.Header.Get("Authorization"); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
 		presented = strings.TrimSpace(auth[7:])
 	} else if q := r.URL.Query().Get("token"); q != "" {
 		presented = q
+	} else if c, err := r.Cookie(authCookieName); err == nil && c.Value != "" {
+		presented = c.Value
 	}
-	if presented == "" {
+	if presented != "" && subtle.ConstantTimeCompare([]byte(s.opts.AuthToken), []byte(presented)) == 1 {
+		return true
+	}
+	s.mu.Lock()
+	team := s.prefs.AccessTeam
+	emails := append([]string(nil), s.prefs.AccessEmails...)
+	hasCustom := s.prefs.RemotePasswordHash != "" || s.prefs.RemoteTOTPSecret != ""
+	s.mu.Unlock()
+	if !hasCustom {
+		if _, ok := s.cfAccess.verifyRequest(r, team, emails); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func isLocalDirectRequest(r *http.Request) bool {
+	if r.Header.Get("Cf-Connecting-Ip") != "" ||
+		r.Header.Get("Cf-Ray") != "" ||
+		r.Header.Get("X-Forwarded-For") != "" ||
+		r.Header.Get("X-Forwarded-Host") != "" ||
+		r.Header.Get("Forwarded") != "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(s.opts.AuthToken), []byte(presented)) == 1
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if !strings.EqualFold(host, "localhost") && host != "127.0.0.1" && host != "::1" {
+		return false
+	}
+	ipStr := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		ipStr = h
+	}
+	ip := net.ParseIP(strings.Trim(ipStr, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+func isHTTPSRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	authRequired := s.opts.AuthToken != "" && !isLocalDirectRequest(r)
+	hasCookie := false
+	if c, err := r.Cookie(authCookieName); err == nil && c.Value != "" {
+		hasCookie = subtle.ConstantTimeCompare([]byte(s.opts.AuthToken), []byte(c.Value)) == 1
+	}
+	s.mu.Lock()
+	passwordEnabled := s.prefs.RemotePasswordHash != ""
+	totpEnabled := s.prefs.RemoteTOTPSecret != ""
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"authRequired":    authRequired,
+		"authenticated":   !authRequired || s.authorized(r),
+		"canLogout":       authRequired && hasCookie,
+		"passwordEnabled": passwordEnabled,
+		"totpEnabled":     totpEnabled,
+	})
+}
+
+func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if s.opts.AuthToken == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	var body struct {
+		Token    string `json:"token"`
+		Password string `json:"password"`
+		Passcode string `json:"passcode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	s.mu.Lock()
+	passwordHash := s.prefs.RemotePasswordHash
+	totpSecret := s.prefs.RemoteTOTPSecret
+	s.mu.Unlock()
+
+	token := strings.TrimSpace(body.Token)
+	tokenOK := token != "" && subtle.ConstantTimeCompare([]byte(s.opts.AuthToken), []byte(token)) == 1
+
+	if !tokenOK {
+		if passwordHash == "" && totpSecret == "" {
+			writeError(w, http.StatusUnauthorized, "invalid token")
+			return
+		}
+		if passwordHash != "" && !verifyRemotePassword(passwordHash, body.Password) {
+			writeError(w, http.StatusUnauthorized, "invalid credentials")
+			return
+		}
+		if totpSecret != "" && !verifyTOTPCode(totpSecret, body.Passcode, time.Now()) {
+			writeError(w, http.StatusUnauthorized, "invalid passcode")
+			return
+		}
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     authCookieName,
+		Value:    s.opts.AuthToken,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPSRequest(r),
+		MaxAge:   7 * 24 * 60 * 60,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleGetAuthSettings(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	passwordEnabled := s.prefs.RemotePasswordHash != ""
+	totpEnabled := s.prefs.RemoteTOTPSecret != ""
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"passwordEnabled": passwordEnabled,
+		"totpEnabled":     totpEnabled,
+	})
+}
+
+func (s *Server) handleSetupTOTP(w http.ResponseWriter, r *http.Request) {
+	secret, err := generateTOTPSecret()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to generate secret")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"secret":     secret,
+		"otpauthUrl": buildOTPAuthURI(secret),
+	})
+}
+
+func (s *Server) handleUpdateAuthSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Password      string `json:"password"`
+		ClearPassword bool   `json:"clearPassword"`
+		TOTPSecret    string `json:"totpSecret"`
+		TOTPCode      string `json:"totpCode"`
+		ClearTOTP     bool   `json:"clearTotp"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	var newHash string
+	if body.Password != "" {
+		if len(body.Password) < 4 {
+			writeError(w, http.StatusBadRequest, "password must be at least 4 characters")
+			return
+		}
+		h, err := hashRemotePassword(body.Password)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to hash password")
+			return
+		}
+		newHash = h
+	}
+
+	var newTOTPSecret string
+	if body.TOTPSecret != "" {
+		norm := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(body.TOTPSecret), " ", ""))
+		if !verifyTOTPCode(norm, body.TOTPCode, time.Now()) {
+			writeError(w, http.StatusBadRequest, "invalid authenticator code")
+			return
+		}
+		newTOTPSecret = norm
+	}
+
+	s.mu.Lock()
+	if body.ClearPassword {
+		s.prefs.RemotePasswordHash = ""
+	} else if newHash != "" {
+		s.prefs.RemotePasswordHash = newHash
+	}
+	if body.ClearTOTP {
+		s.prefs.RemoteTOTPSecret = ""
+	} else if newTOTPSecret != "" {
+		s.prefs.RemoteTOTPSecret = newTOTPSecret
+	}
+	passwordEnabled := s.prefs.RemotePasswordHash != ""
+	totpEnabled := s.prefs.RemoteTOTPSecret != ""
+	s.savePrefsLocked()
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"passwordEnabled": passwordEnabled,
+		"totpEnabled":     totpEnabled,
+	})
+}
+
+func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     authCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPSRequest(r),
+		MaxAge:   -1,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) loadPrefs() {
@@ -244,6 +458,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/runtimes/acp/{id}", s.handleUnregisterAcp)
 	s.mux.HandleFunc("GET /api/tunnel", s.handleGetTunnel)
 	s.mux.HandleFunc("POST /api/tunnel", s.handleToggleTunnel)
+	s.mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
+	s.mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
+	s.mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
+	s.mux.HandleFunc("GET /api/auth/settings", s.handleGetAuthSettings)
+	s.mux.HandleFunc("PUT /api/auth/settings", s.handleUpdateAuthSettings)
+	s.mux.HandleFunc("POST /api/auth/totp/setup", s.handleSetupTOTP)
 	s.mux.HandleFunc("GET /api/app-update", s.handleCheckAppUpdate)
 	s.mux.HandleFunc("POST /api/app-update", s.handleApplyAppUpdate)
 

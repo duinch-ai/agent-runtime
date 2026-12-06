@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Agent Runtime</title>
-    <link rel="stylesheet" href="./styles.css?v=20261205-stream1" />
+    <link rel="stylesheet" href="./styles.css?v=20261206-auth2" />
   </head>
   <body>
     <main class="shell">
@@ -40,6 +40,7 @@
                 <button id="header-tunnel-btn" class="account-menu-item" type="button" role="menuitem">Start Remote Tunnel</button>
                 <button id="header-tunnel-copy-btn" class="account-menu-item hidden" type="button" role="menuitem">Copy Remote URL</button>
                 <button id="header-tunnel-token-btn" class="account-menu-item" type="button" role="menuitem">Tunnel Token…</button>
+                <button id="header-security-btn" class="account-menu-item" type="button" role="menuitem">Remote Security…</button>
                 <div class="account-menu-sep" role="separator"></div>
                 <div class="header-menu-lang-row">
                   <label id="header-lang-label" for="header-lang-select">Language</label>
@@ -51,6 +52,7 @@
                 <div class="account-menu-sep" role="separator"></div>
                 <button id="header-update-btn" class="account-menu-item" type="button" role="menuitem">Check for Updates</button>
                 <button id="header-about-btn" class="account-menu-item" type="button" role="menuitem">About</button>
+                <button id="header-logout-btn" class="account-menu-item hidden" type="button" role="menuitem">Sign out</button>
               </div>
             </div>
           </div>
@@ -157,7 +159,7 @@
         <div class="about-body">
           <div class="about-row">
             <span class="about-key" id="about-version-label">Version</span>
-            <span class="mono" id="about-version-val">v1.0.5</span>
+            <span class="mono" id="about-version-val">v1.0.6</span>
           </div>
           <div class="about-row">
             <span class="about-key" id="about-copyright-label">Copyright</span>
@@ -180,6 +182,86 @@
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-    <script src="./app.js?v=20261205-stream1" defer></script>
+    <!-- Auth Login Modal -->
+    <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="auth-modal-title">Sign in</h2>
+        </div>
+        <form id="auth-form" class="modal-form">
+          <label id="auth-password-field" class="field hidden">
+            <span id="auth-password-label">Password</span>
+            <input id="auth-password-input" name="password" type="password" autocomplete="current-password" placeholder="Enter password…" />
+          </label>
+          <label id="auth-passcode-field" class="field hidden">
+            <span id="auth-passcode-label">Authenticator code</span>
+            <input id="auth-passcode-input" name="passcode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="mono" placeholder="123456" />
+          </label>
+          <label id="auth-token-field" class="field">
+            <span id="auth-token-label">Access token</span>
+            <input id="auth-token-input" name="token" type="password" class="mono" autocomplete="off" placeholder="Paste access token…" />
+          </label>
+          <div id="auth-form-error" class="form-error hidden"></div>
+          <div class="modal-actions">
+            <button type="submit" id="auth-submit-btn" class="btn btn-primary">Sign in</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Remote Security Modal -->
+    <div id="security-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="security-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="security-modal-title">Remote Security</h2>
+          <button id="security-modal-close" class="icon-btn" type="button" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-form">
+          <div class="field">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span id="security-pw-title">Remote Password</span>
+              <span id="security-pw-status" class="mono" style="font-size:12px;opacity:0.8;">Off</span>
+            </div>
+            <input id="security-pw-input" type="password" minlength="4" autocomplete="new-password" placeholder="New password (min 4 chars)…" />
+            <div class="modal-actions" style="margin-top:6px;">
+              <button type="button" id="security-pw-remove-btn" class="btn btn-secondary hidden">Disable</button>
+              <button type="button" id="security-pw-save-btn" class="btn btn-primary">Save password</button>
+            </div>
+          </div>
+
+          <div class="account-menu-sep" role="separator"></div>
+
+          <div class="field">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span id="security-totp-title">Authenticator (TOTP)</span>
+              <span id="security-totp-status" class="mono" style="font-size:12px;opacity:0.8;">Off</span>
+            </div>
+            <div class="modal-actions" style="margin-top:6px;justify-content:flex-start;">
+              <button type="button" id="security-totp-setup-btn" class="btn btn-secondary">Set up Authenticator</button>
+              <button type="button" id="security-totp-disable-btn" class="btn btn-secondary hidden">Disable</button>
+            </div>
+            <div id="security-totp-setup-box" class="hidden" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+              <div style="display:flex;gap:8px;align-items:center;">
+                <code id="security-totp-secret" class="mono" style="flex:1;padding:6px 8px;border-radius:6px;background:rgba(255,255,255,0.06);word-break:break-all;font-size:12px;"></code>
+                <button type="button" id="security-totp-copy-btn" class="btn btn-secondary">Copy</button>
+              </div>
+              <a id="security-totp-uri" class="about-link mono" style="font-size:11.5px;word-break:break-all;" href="#">otpauth://</a>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input id="security-totp-code-input" type="text" inputmode="numeric" maxlength="6" class="mono" placeholder="6-digit code" style="flex:1;" />
+                <button type="button" id="security-totp-verify-btn" class="btn btn-primary">Verify &amp; Enable</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="security-form-error" class="form-error hidden"></div>
+        </div>
+      </div>
+    </div>
+
+    <script src="./app.js?v=20261206-auth2" defer></script>
   </body>
 </html>

@@ -179,6 +179,50 @@
     if (aboutBtn) {
       aboutBtn.textContent = state.lang === "vi" ? "Giới thiệu" : "About";
     }
+    const logoutBtn = document.getElementById("header-logout-btn");
+    if (logoutBtn) {
+      logoutBtn.textContent = state.lang === "vi" ? "Đăng xuất" : "Sign out";
+    }
+    const authTitle = document.getElementById("auth-modal-title");
+    if (authTitle) authTitle.textContent = state.lang === "vi" ? "Đăng nhập" : "Sign in";
+    const authPwLabel = document.getElementById("auth-password-label");
+    if (authPwLabel) authPwLabel.textContent = state.lang === "vi" ? "Mật khẩu" : "Password";
+    const authPwInput = document.getElementById("auth-password-input");
+    if (authPwInput) authPwInput.placeholder = state.lang === "vi" ? "Nhập mật khẩu…" : "Enter password…";
+    const authCodeLabel = document.getElementById("auth-passcode-label");
+    if (authCodeLabel) authCodeLabel.textContent = state.lang === "vi" ? "Mã xác thực (Authenticator)" : "Authenticator code";
+    const authLabel = document.getElementById("auth-token-label");
+    if (authLabel) authLabel.textContent = "Access token";
+    const authInput = document.getElementById("auth-token-input");
+    if (authInput) authInput.placeholder = state.lang === "vi" ? "Dán access token…" : "Paste access token…";
+    const authSubmit = document.getElementById("auth-submit-btn");
+    if (authSubmit && !authSubmit.disabled) {
+      authSubmit.textContent = state.lang === "vi" ? "Đăng nhập" : "Sign in";
+    }
+    const secBtn = document.getElementById("header-security-btn");
+    if (secBtn) secBtn.textContent = state.lang === "vi" ? "Bảo mật từ xa…" : "Remote Security…";
+    const secTitle = document.getElementById("security-modal-title");
+    if (secTitle) secTitle.textContent = state.lang === "vi" ? "Bảo mật từ xa" : "Remote Security";
+    const secPwTitle = document.getElementById("security-pw-title");
+    if (secPwTitle) secPwTitle.textContent = state.lang === "vi" ? "Mật khẩu từ xa" : "Remote Password";
+    const secPwInput = document.getElementById("security-pw-input");
+    if (secPwInput) secPwInput.placeholder = state.lang === "vi" ? "Mật khẩu mới (tối thiểu 4 ký tự)…" : "New password (min 4 chars)…";
+    const secPwSave = document.getElementById("security-pw-save-btn");
+    if (secPwSave) secPwSave.textContent = state.lang === "vi" ? "Lưu mật khẩu" : "Save password";
+    const secPwRemove = document.getElementById("security-pw-remove-btn");
+    if (secPwRemove) secPwRemove.textContent = state.lang === "vi" ? "Tắt" : "Disable";
+    const secTotpTitle = document.getElementById("security-totp-title");
+    if (secTotpTitle) secTotpTitle.textContent = state.lang === "vi" ? "Ứng dụng xác thực (TOTP)" : "Authenticator (TOTP)";
+    const secTotpSetup = document.getElementById("security-totp-setup-btn");
+    if (secTotpSetup) secTotpSetup.textContent = state.lang === "vi" ? "Thiết lập Authenticator" : "Set up Authenticator";
+    const secTotpDisable = document.getElementById("security-totp-disable-btn");
+    if (secTotpDisable) secTotpDisable.textContent = state.lang === "vi" ? "Tắt" : "Disable";
+    const secTotpCopy = document.getElementById("security-totp-copy-btn");
+    if (secTotpCopy) secTotpCopy.textContent = state.lang === "vi" ? "Sao chép" : "Copy";
+    const secTotpCode = document.getElementById("security-totp-code-input");
+    if (secTotpCode) secTotpCode.placeholder = state.lang === "vi" ? "Mã 6 số" : "6-digit code";
+    const secTotpVerify = document.getElementById("security-totp-verify-btn");
+    if (secTotpVerify) secTotpVerify.textContent = state.lang === "vi" ? "Xác nhận & Bật" : "Verify & Enable";
     updateHeaderTunnelUI();
     document.title = t("pageTitle");
   }
@@ -2188,7 +2232,10 @@
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.error || `Request failed (${res.status})`);
+      if (res.status === 401) showAuthModal();
+      const err = new Error(data.error || `Request failed (${res.status})`);
+      err.status = res.status;
+      throw err;
     }
     return data;
   }
@@ -2224,7 +2271,9 @@
       });
       if (!res.ok || !res.body) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `Request failed (${res.status})`);
+        const err = new Error(errData.error || `Request failed (${res.status})`);
+        err.status = res.status;
+        throw err;
       }
 
       const reader = res.body.getReader();
@@ -2269,7 +2318,12 @@
         state.runtimes = state.runtimes.filter((r) => seenIds.has(r.id));
       }
     } catch (err) {
-      if (err.name !== "AbortError" && state.runtimes.length === 0) {
+      if (err.status === 401) {
+        showAuthModal();
+        if (state.runtimes.length === 0) {
+          runtimeCard.innerHTML = `<div class="loading-row">${esc(state.lang === "vi" ? "Cần đăng nhập để tiếp tục." : "Authentication required.")}</div>`;
+        }
+      } else if (err.name !== "AbortError" && state.runtimes.length === 0) {
         runtimeCard.innerHTML = `<div class="loading-row">Failed to load runtimes: ${esc(err.message)}</div>`;
       }
     } finally {
@@ -2764,6 +2818,299 @@
     loadProfilesAndHistory(initialNav.id, true);
   }
 
+  const authModal = document.getElementById("auth-modal");
+  const authForm = document.getElementById("auth-form");
+  const authPasswordField = document.getElementById("auth-password-field");
+  const authPasswordInput = document.getElementById("auth-password-input");
+  const authPasscodeField = document.getElementById("auth-passcode-field");
+  const authPasscodeInput = document.getElementById("auth-passcode-input");
+  const authTokenField = document.getElementById("auth-token-field");
+  const authTokenInput = document.getElementById("auth-token-input");
+  const authFormError = document.getElementById("auth-form-error");
+  const authSubmitBtn = document.getElementById("auth-submit-btn");
+  const headerLogoutBtn = document.getElementById("header-logout-btn");
+
+  const authConfig = { passwordEnabled: false, totpEnabled: false };
+
+  function applyAuthModalFields() {
+    const useCustom = authConfig.passwordEnabled || authConfig.totpEnabled;
+    authPasswordField?.classList.toggle("hidden", !authConfig.passwordEnabled);
+    authPasscodeField?.classList.toggle("hidden", !authConfig.totpEnabled);
+    authTokenField?.classList.toggle("hidden", useCustom);
+  }
+
+  function showAuthModal(errMsg = "") {
+    if (!authModal) return;
+    applyAuthModalFields();
+    authModal.classList.remove("hidden");
+    if (authFormError) {
+      if (errMsg) {
+        authFormError.textContent = errMsg;
+        authFormError.classList.remove("hidden");
+      } else {
+        authFormError.textContent = "";
+        authFormError.classList.add("hidden");
+      }
+    }
+    setTimeout(() => {
+      if (authConfig.passwordEnabled) authPasswordInput?.focus();
+      else if (authConfig.totpEnabled) authPasscodeInput?.focus();
+      else authTokenInput?.focus();
+    }, 0);
+  }
+
+  function hideAuthModal() {
+    if (!authModal) return;
+    authModal.classList.add("hidden");
+    if (authFormError) {
+      authFormError.textContent = "";
+      authFormError.classList.add("hidden");
+    }
+  }
+
+  async function syncAuthStatus() {
+    try {
+      const res = await fetch(apiURL("/api/auth/status"), { headers: authHeaders() });
+      const data = await res.json().catch(() => ({}));
+      authConfig.passwordEnabled = Boolean(data.passwordEnabled);
+      authConfig.totpEnabled = Boolean(data.totpEnabled);
+      applyAuthModalFields();
+      if (headerLogoutBtn) {
+        const showLogout = Boolean(data.canLogout && !authToken);
+        headerLogoutBtn.classList.toggle("hidden", !showLogout);
+      }
+      if (authModal && !authModal.classList.contains("hidden")) {
+        showAuthModal(authFormError?.textContent || "");
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  authForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      token: String(authTokenInput?.value || "").trim(),
+      password: String(authPasswordInput?.value || ""),
+      passcode: String(authPasscodeInput?.value || "").trim(),
+    };
+    if (authSubmitBtn) {
+      authSubmitBtn.disabled = true;
+      authSubmitBtn.textContent = state.lang === "vi" ? "Đang xác thực…" : "Signing in…";
+    }
+    if (authFormError) {
+      authFormError.textContent = "";
+      authFormError.classList.add("hidden");
+    }
+    try {
+      const res = await fetch(apiURL("/api/auth/login"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg =
+          res.status === 401
+            ? state.lang === "vi"
+              ? "Thông tin đăng nhập không đúng."
+              : "Invalid credentials."
+            : data.error || `Request failed (${res.status})`;
+        showAuthModal(msg);
+        return;
+      }
+      if (authTokenInput) authTokenInput.value = "";
+      if (authPasswordInput) authPasswordInput.value = "";
+      if (authPasscodeInput) authPasscodeInput.value = "";
+      hideAuthModal();
+      syncAuthStatus();
+      loadRuntimes(true);
+      if (state.selectedId) {
+        loadProfilesAndHistory(state.selectedId, true);
+      }
+    } catch (err) {
+      showAuthModal(err.message || "Login failed");
+    } finally {
+      if (authSubmitBtn) {
+        authSubmitBtn.disabled = false;
+        authSubmitBtn.textContent = state.lang === "vi" ? "Đăng nhập" : "Sign in";
+      }
+    }
+  });
+
+  headerLogoutBtn?.addEventListener("click", async () => {
+    closeHeaderMoreMenu();
+    await fetch(apiURL("/api/auth/logout"), { method: "POST" }).catch(() => {});
+    headerLogoutBtn.classList.add("hidden");
+    showAuthModal();
+  });
+
+  const securityModal = document.getElementById("security-modal");
+  const securityModalClose = document.getElementById("security-modal-close");
+  const securityPwStatus = document.getElementById("security-pw-status");
+  const securityPwInput = document.getElementById("security-pw-input");
+  const securityPwSaveBtn = document.getElementById("security-pw-save-btn");
+  const securityPwRemoveBtn = document.getElementById("security-pw-remove-btn");
+  const securityTotpStatus = document.getElementById("security-totp-status");
+  const securityTotpSetupBtn = document.getElementById("security-totp-setup-btn");
+  const securityTotpDisableBtn = document.getElementById("security-totp-disable-btn");
+  const securityTotpSetupBox = document.getElementById("security-totp-setup-box");
+  const securityTotpSecret = document.getElementById("security-totp-secret");
+  const securityTotpCopyBtn = document.getElementById("security-totp-copy-btn");
+  const securityTotpUri = document.getElementById("security-totp-uri");
+  const securityTotpCodeInput = document.getElementById("security-totp-code-input");
+  const securityTotpVerifyBtn = document.getElementById("security-totp-verify-btn");
+  const securityFormError = document.getElementById("security-form-error");
+  let pendingTotpSecret = "";
+
+  function setSecurityError(msg = "") {
+    if (!securityFormError) return;
+    if (msg) {
+      securityFormError.textContent = msg;
+      securityFormError.classList.remove("hidden");
+    } else {
+      securityFormError.textContent = "";
+      securityFormError.classList.add("hidden");
+    }
+  }
+
+  function renderSecuritySettings(data) {
+    const pwOn = Boolean(data.passwordEnabled);
+    const totpOn = Boolean(data.totpEnabled);
+    authConfig.passwordEnabled = pwOn;
+    authConfig.totpEnabled = totpOn;
+    if (securityPwStatus) {
+      securityPwStatus.textContent = pwOn
+        ? state.lang === "vi" ? "Đang bật" : "Enabled"
+        : state.lang === "vi" ? "Tắt (mặc định)" : "Off (default)";
+    }
+    if (securityTotpStatus) {
+      securityTotpStatus.textContent = totpOn
+        ? state.lang === "vi" ? "Đang bật" : "Enabled"
+        : state.lang === "vi" ? "Tắt" : "Off";
+    }
+    securityPwRemoveBtn?.classList.toggle("hidden", !pwOn);
+    securityTotpDisableBtn?.classList.toggle("hidden", !totpOn);
+  }
+
+  async function openSecurityModal() {
+    setSecurityError("");
+    pendingTotpSecret = "";
+    securityTotpSetupBox?.classList.add("hidden");
+    if (securityPwInput) securityPwInput.value = "";
+    if (securityTotpCodeInput) securityTotpCodeInput.value = "";
+    securityModal?.classList.remove("hidden");
+    try {
+      const data = await apiJSON("/api/auth/settings");
+      renderSecuritySettings(data);
+    } catch (err) {
+      setSecurityError(err.message);
+    }
+  }
+
+  document.getElementById("header-security-btn")?.addEventListener("click", () => {
+    closeHeaderMoreMenu();
+    openSecurityModal();
+  });
+  securityModalClose?.addEventListener("click", () => securityModal?.classList.add("hidden"));
+  securityModal?.addEventListener("click", (e) => {
+    if (e.target === securityModal) securityModal.classList.add("hidden");
+  });
+
+  securityPwSaveBtn?.addEventListener("click", async () => {
+    setSecurityError("");
+    const pw = String(securityPwInput?.value || "");
+    if (pw.length < 4) {
+      setSecurityError(state.lang === "vi" ? "Mật khẩu phải có ít nhất 4 ký tự." : "Password must be at least 4 characters.");
+      return;
+    }
+    try {
+      const data = await apiJSON("/api/auth/settings", {
+        method: "PUT",
+        body: JSON.stringify({ password: pw }),
+      });
+      if (securityPwInput) securityPwInput.value = "";
+      renderSecuritySettings(data);
+      showToast(state.lang === "vi" ? "Đã bật mật khẩu từ xa" : "Remote password saved");
+    } catch (err) {
+      setSecurityError(err.message);
+    }
+  });
+
+  securityPwRemoveBtn?.addEventListener("click", async () => {
+    setSecurityError("");
+    try {
+      const data = await apiJSON("/api/auth/settings", {
+        method: "PUT",
+        body: JSON.stringify({ clearPassword: true }),
+      });
+      renderSecuritySettings(data);
+      showToast(state.lang === "vi" ? "Đã tắt mật khẩu từ xa" : "Remote password disabled");
+    } catch (err) {
+      setSecurityError(err.message);
+    }
+  });
+
+  securityTotpSetupBtn?.addEventListener("click", async () => {
+    setSecurityError("");
+    try {
+      const data = await apiJSON("/api/auth/totp/setup", { method: "POST" });
+      pendingTotpSecret = data.secret || "";
+      if (securityTotpSecret) securityTotpSecret.textContent = pendingTotpSecret;
+      if (securityTotpUri) {
+        securityTotpUri.href = data.otpauthUrl || "#";
+        securityTotpUri.textContent = data.otpauthUrl || "";
+      }
+      securityTotpSetupBox?.classList.remove("hidden");
+      securityTotpCodeInput?.focus();
+    } catch (err) {
+      setSecurityError(err.message);
+    }
+  });
+
+  securityTotpCopyBtn?.addEventListener("click", async () => {
+    if (!pendingTotpSecret) return;
+    await navigator.clipboard?.writeText(pendingTotpSecret).catch(() => {});
+    showToast(state.lang === "vi" ? "Đã sao chép secret key" : "Secret key copied");
+  });
+
+  securityTotpVerifyBtn?.addEventListener("click", async () => {
+    setSecurityError("");
+    const code = String(securityTotpCodeInput?.value || "").trim();
+    if (!pendingTotpSecret || code.length !== 6) {
+      setSecurityError(state.lang === "vi" ? "Nhập đủ 6 số từ ứng dụng Authenticator." : "Enter the 6-digit code from your Authenticator app.");
+      return;
+    }
+    try {
+      const data = await apiJSON("/api/auth/settings", {
+        method: "PUT",
+        body: JSON.stringify({ totpSecret: pendingTotpSecret, totpCode: code }),
+      });
+      pendingTotpSecret = "";
+      if (securityTotpCodeInput) securityTotpCodeInput.value = "";
+      securityTotpSetupBox?.classList.add("hidden");
+      renderSecuritySettings(data);
+      showToast(state.lang === "vi" ? "Đã bật Authenticator (TOTP)" : "Authenticator (TOTP) enabled");
+    } catch (err) {
+      setSecurityError(err.message);
+    }
+  });
+
+  securityTotpDisableBtn?.addEventListener("click", async () => {
+    setSecurityError("");
+    try {
+      const data = await apiJSON("/api/auth/settings", {
+        method: "PUT",
+        body: JSON.stringify({ clearTotp: true }),
+      });
+      renderSecuritySettings(data);
+      showToast(state.lang === "vi" ? "Đã tắt Authenticator" : "Authenticator disabled");
+    } catch (err) {
+      setSecurityError(err.message);
+    }
+  });
+
   // Poll fresh status & token usage on initial page load / reload; subsequent UI interactions reuse cache.
+  syncAuthStatus();
   loadRuntimes(true);
 })();
