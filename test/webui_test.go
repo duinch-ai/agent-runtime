@@ -247,8 +247,10 @@ func TestWebUIAuthTokenEnforcement(t *testing.T) {
 	ts := httptest.NewServer(ui.Handler())
 	defer ts.Close()
 
-	// Unauthenticated API request must fail with 401
-	resp, err := http.Get(ts.URL + "/api/selection")
+	// Unauthenticated remote API request must fail with 401
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/selection", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.10")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,8 +259,9 @@ func TestWebUIAuthTokenEnforcement(t *testing.T) {
 		t.Fatalf("expected 401 without token, got %d", resp.StatusCode)
 	}
 
-	// Bearer token succeeds
-	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/selection", nil)
+	// Bearer token succeeds on remote request
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/selection", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.10")
 	req.Header.Set("Authorization", "Bearer super-secret")
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
@@ -269,8 +272,10 @@ func TestWebUIAuthTokenEnforcement(t *testing.T) {
 		t.Fatalf("expected 200 with Bearer token, got %d", resp.StatusCode)
 	}
 
-	// Query token succeeds (for iframe/SSE/WebView embeds)
-	resp, err = http.Get(ts.URL + "/api/selection?token=super-secret")
+	// Query token succeeds on remote request (for iframe/SSE/WebView embeds)
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/selection?token=super-secret", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.10")
+	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

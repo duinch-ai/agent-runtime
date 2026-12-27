@@ -19,10 +19,19 @@ import (
 )
 
 const (
-	claudeKeychainService = "Claude Code-credentials"
-	agyKeychainService    = "gemini"
-	agyKeychainAccount    = "antigravity"
-	agyKeychainAcpAccount = "antigravity-acp"
+	claudeKeychainService     = "Claude Code-credentials"
+	agyKeychainService        = "gemini"
+	agyKeychainUnifiedAccount = "antigravity-unified"
+	agyKeychainAccount        = "antigravity"
+	agyKeychainAcpAccount     = "antigravity-acp"
+	agyUnifiedVaultFile       = "keychain-antigravity-unified.dat"
+	agyUnifiedSessionMarker   = "antigravity-unified-session"
+)
+
+var (
+	darwinKeychainReadAccount   = readDarwinKeychainAccount
+	darwinKeychainWriteAccount  = writeDarwinKeychainAccount
+	darwinKeychainDeleteAccount = deleteDarwinKeychainAccount
 )
 
 // VaultCaptureResult describes metadata extracted when snapshotting host credentials.
@@ -192,20 +201,28 @@ func HostCredentialInfo(rt types.AgentRuntimeID, homeDir string) VaultCaptureRes
 		}
 
 	case types.RuntimeAntigravity:
-		mainRaw, acpRaw := readAntigravityHostCredentials(home, useKeychain)
-		var parts [][]byte
-		if len(mainRaw) > 0 {
-			parts = append(parts, mainRaw)
+		creds := readAntigravityHostCredentials(home, useKeychain)
+		if len(creds.UnifiedRaw) > 0 {
+			return VaultCaptureResult{
+				Captured:    true,
+				Account:     parseAntigravityKeychainEmail(creds.UnifiedRaw),
+				Billing:     types.BillingSubscription,
+				Fingerprint: sha256Hex(creds.UnifiedRaw),
+			}
 		}
-		if len(acpRaw) > 0 {
-			parts = append(parts, acpRaw)
+		var parts [][]byte
+		if len(creds.MainRaw) > 0 {
+			parts = append(parts, creds.MainRaw)
+		}
+		if len(creds.AcpRaw) > 0 {
+			parts = append(parts, creds.AcpRaw)
 		}
 		if len(parts) == 0 {
 			return VaultCaptureResult{}
 		}
-		acc := parseAntigravityKeychainEmail(mainRaw)
+		acc := parseAntigravityKeychainEmail(creds.MainRaw)
 		if acc == "" {
-			acc = parseAntigravityKeychainEmail(acpRaw)
+			acc = parseAntigravityKeychainEmail(creds.AcpRaw)
 		}
 		return VaultCaptureResult{
 			Captured:    true,
@@ -311,29 +328,44 @@ func CaptureHostCredentials(rt types.AgentRuntimeID, vaultDir, homeDir string) (
 		}, nil
 
 	case types.RuntimeAntigravity:
-		mainRaw, acpRaw := readAntigravityHostCredentials(home, useKeychain)
+		creds := readAntigravityHostCredentials(home, useKeychain)
 		var parts [][]byte
-		if len(mainRaw) > 0 {
-			if err := atomicWriteFile(ProfileAuthFilePath(rt, vaultDir), mainRaw, 0o600); err != nil {
+		if len(creds.UnifiedRaw) > 0 {
+			unifiedPath := filepath.Join(vaultDir, agyUnifiedVaultFile)
+			if err := atomicWriteFile(unifiedPath, creds.UnifiedRaw, 0o600); err != nil {
 				return VaultCaptureResult{}, err
 			}
-			_ = atomicWriteFile(ProfileGuardFilePath(rt, vaultDir), mainRaw, 0o600)
-			parts = append(parts, mainRaw)
+			_ = atomicWriteFile(unifiedPath+".guard", creds.UnifiedRaw, 0o600)
 		}
-		if len(acpRaw) > 0 {
-			acpPath := filepath.Join(vaultDir, "keychain-antigravity-acp.dat")
-			if err := atomicWriteFile(acpPath, acpRaw, 0o600); err != nil {
+		if len(creds.MainRaw) > 0 {
+			if err := atomicWriteFile(ProfileAuthFilePath(rt, vaultDir), creds.MainRaw, 0o600); err != nil {
 				return VaultCaptureResult{}, err
 			}
-			_ = atomicWriteFile(acpPath+".guard", acpRaw, 0o600)
-			parts = append(parts, acpRaw)
+			_ = atomicWriteFile(ProfileGuardFilePath(rt, vaultDir), creds.MainRaw, 0o600)
+			parts = append(parts, creds.MainRaw)
+		}
+		if len(creds.AcpRaw) > 0 {
+			acpPath := filepath.Join(vaultDir, "keychain-antigravity-acp.dat")
+			if err := atomicWriteFile(acpPath, creds.AcpRaw, 0o600); err != nil {
+				return VaultCaptureResult{}, err
+			}
+			_ = atomicWriteFile(acpPath+".guard", creds.AcpRaw, 0o600)
+			parts = append(parts, creds.AcpRaw)
+		}
+		if len(creds.UnifiedRaw) > 0 {
+			return VaultCaptureResult{
+				Captured:    true,
+				Account:     parseAntigravityKeychainEmail(creds.UnifiedRaw),
+				Billing:     types.BillingSubscription,
+				Fingerprint: sha256Hex(creds.UnifiedRaw),
+			}, nil
 		}
 		if len(parts) == 0 {
 			return VaultCaptureResult{}, errors.New("no active Antigravity login found in keychain")
 		}
-		acc := parseAntigravityKeychainEmail(mainRaw)
+		acc := parseAntigravityKeychainEmail(creds.MainRaw)
 		if acc == "" {
-			acc = parseAntigravityKeychainEmail(acpRaw)
+			acc = parseAntigravityKeychainEmail(creds.AcpRaw)
 		}
 		return VaultCaptureResult{
 			Captured:    true,
@@ -397,28 +429,61 @@ func LinkProfileToHost(rt types.AgentRuntimeID, vaultDir, homeDir string) error 
 		return nil
 
 	case types.RuntimeAntigravity:
+		unifiedPath := filepath.Join(vaultDir, agyUnifiedVaultFile)
+		unifiedRaw, _ := os.ReadFile(unifiedPath)
 		mainRaw, _ := os.ReadFile(targetPath)
 		acpRaw, _ := os.ReadFile(filepath.Join(vaultDir, "keychain-antigravity-acp.dat"))
-		if len(mainRaw) == 0 && len(acpRaw) == 0 {
+		if len(unifiedRaw) == 0 && len(mainRaw) == 0 && len(acpRaw) == 0 {
 			return errors.New("no Antigravity credentials found in vault")
 		}
 		if useKeychain {
+			if len(unifiedRaw) > 0 {
+				if err := darwinKeychainWriteAccount(agyKeychainService, agyKeychainUnifiedAccount, unifiedRaw); err != nil {
+					return fmt.Errorf("write antigravity-unified keychain: %w", err)
+				}
+				_ = ensureAntigravityUnifiedMarker(home)
+				if len(mainRaw) > 0 {
+					_ = darwinKeychainWriteAccount(agyKeychainService, agyKeychainAccount, mainRaw)
+				} else {
+					darwinKeychainDeleteAccount(agyKeychainService, agyKeychainAccount)
+				}
+				if len(acpRaw) > 0 {
+					_ = darwinKeychainWriteAccount(agyKeychainService, agyKeychainAcpAccount, acpRaw)
+				} else {
+					darwinKeychainDeleteAccount(agyKeychainService, agyKeychainAcpAccount)
+				}
+				return nil
+			}
+			// Legacy snapshot (captured before Antigravity migrated to antigravity-unified):
+			// if the host is currently using unified auth, promote this snapshot so agy/Antigravity switches too.
+			if hostUsesAntigravityUnified(home) && len(mainRaw) > 0 {
+				promoted := promoteAntigravityPayloadToUnified(mainRaw)
+				if err := darwinKeychainWriteAccount(agyKeychainService, agyKeychainUnifiedAccount, promoted); err != nil {
+					return fmt.Errorf("write antigravity-unified keychain: %w", err)
+				}
+				_ = ensureAntigravityUnifiedMarker(home)
+			} else {
+				darwinKeychainDeleteAccount(agyKeychainService, agyKeychainUnifiedAccount)
+			}
 			if len(mainRaw) > 0 {
-				if err := writeDarwinKeychainAccount(agyKeychainService, agyKeychainAccount, mainRaw); err != nil {
+				if err := darwinKeychainWriteAccount(agyKeychainService, agyKeychainAccount, mainRaw); err != nil {
 					return fmt.Errorf("write antigravity keychain: %w", err)
 				}
 			}
 			if len(acpRaw) > 0 {
-				if err := writeDarwinKeychainAccount(agyKeychainService, agyKeychainAcpAccount, acpRaw); err != nil {
+				if err := darwinKeychainWriteAccount(agyKeychainService, agyKeychainAcpAccount, acpRaw); err != nil {
 					return fmt.Errorf("write antigravity-acp keychain: %w", err)
 				}
 			} else if len(mainRaw) > 0 {
 				// Avoid leaving another profile's stale antigravity-acp credential in Keychain.
-				deleteDarwinKeychainAccount(agyKeychainService, agyKeychainAcpAccount)
+				darwinKeychainDeleteAccount(agyKeychainService, agyKeychainAcpAccount)
 			}
 			return nil
 		}
 		// Non-keychain / test sandbox fallback: symlink or copy file.
+		if len(unifiedRaw) > 0 {
+			return atomicSymlinkOrCopy(unifiedPath, hostPath)
+		}
 		if len(mainRaw) > 0 {
 			return atomicSymlinkOrCopy(targetPath, hostPath)
 		}
@@ -445,15 +510,16 @@ func PrepareProfileLoginOnHost(rt types.AgentRuntimeID, vaultDir, homeDir string
 	targetPath := ProfileAuthFilePath(rt, vaultDir)
 	if rt == types.RuntimeAntigravity {
 		useKeychain := homeDir == "" && runtime.GOOS == "darwin"
-		if _, err := os.Stat(targetPath); errors.Is(err, os.ErrNotExist) {
+		if !hasAntigravityVaultSnapshot(vaultDir) {
 			// Brand-new Antigravity profile: clear host keychain so `agy acp --login` prompts fresh sign-in.
 			if useKeychain {
-				deleteDarwinKeychainAccount(agyKeychainService, agyKeychainAccount)
-				deleteDarwinKeychainAccount(agyKeychainService, agyKeychainAcpAccount)
+				darwinKeychainDeleteAccount(agyKeychainService, agyKeychainUnifiedAccount)
+				darwinKeychainDeleteAccount(agyKeychainService, agyKeychainAccount)
+				darwinKeychainDeleteAccount(agyKeychainService, agyKeychainAcpAccount)
 			} else if hostPath, herr := HostAuthFilePath(rt, homeDir); herr == nil {
 				_ = os.Remove(hostPath)
 			}
-		} else if err == nil {
+		} else {
 			// Re-signing in an existing profile: restore its own credentials first.
 			_ = LinkProfileToHost(rt, vaultDir, homeDir)
 		}
@@ -489,6 +555,8 @@ func ClearHostAndProfileCredentials(rt types.AgentRuntimeID, vaultDir string, cl
 		_ = os.Remove(ProfileGuardFilePath(rt, vaultDir))
 		_ = os.Remove(filepath.Join(vaultDir, "keychain-credentials.json"))
 		_ = os.Remove(filepath.Join(vaultDir, "oauth-account.json"))
+		_ = os.Remove(filepath.Join(vaultDir, agyUnifiedVaultFile))
+		_ = os.Remove(filepath.Join(vaultDir, agyUnifiedVaultFile+".guard"))
 		_ = os.Remove(filepath.Join(vaultDir, "keychain-antigravity-acp.dat"))
 		_ = os.Remove(filepath.Join(vaultDir, "keychain-antigravity-acp.dat.guard"))
 	}
@@ -510,8 +578,9 @@ func ClearHostAndProfileCredentials(rt types.AgentRuntimeID, vaultDir string, cl
 	}
 	if rt == types.RuntimeAntigravity {
 		if homeDir == "" && runtime.GOOS == "darwin" {
-			deleteDarwinKeychainAccount(agyKeychainService, agyKeychainAccount)
-			deleteDarwinKeychainAccount(agyKeychainService, agyKeychainAcpAccount)
+			darwinKeychainDeleteAccount(agyKeychainService, agyKeychainUnifiedAccount)
+			darwinKeychainDeleteAccount(agyKeychainService, agyKeychainAccount)
+			darwinKeychainDeleteAccount(agyKeychainService, agyKeychainAcpAccount)
 		}
 	}
 }
@@ -696,17 +765,95 @@ func deleteDarwinKeychainAccount(service, account string) {
 	_ = exec.CommandContext(ctx, "/usr/bin/security", "delete-generic-password", "-s", service, "-a", account).Run()
 }
 
-func readAntigravityHostCredentials(home string, useKeychain bool) (mainRaw, acpRaw []byte) {
+type antigravityHostCreds struct {
+	UnifiedRaw []byte
+	MainRaw    []byte
+	AcpRaw     []byte
+}
+
+func readAntigravityHostCredentials(home string, useKeychain bool) antigravityHostCreds {
 	if useKeychain {
-		mainRaw = readDarwinKeychainAccount(agyKeychainService, agyKeychainAccount)
-		acpRaw = readDarwinKeychainAccount(agyKeychainService, agyKeychainAcpAccount)
-		return mainRaw, acpRaw
+		return antigravityHostCreds{
+			UnifiedRaw: darwinKeychainReadAccount(agyKeychainService, agyKeychainUnifiedAccount),
+			MainRaw:    darwinKeychainReadAccount(agyKeychainService, agyKeychainAccount),
+			AcpRaw:     darwinKeychainReadAccount(agyKeychainService, agyKeychainAcpAccount),
+		}
 	}
 	// Non-keychain / test sandbox fallback
-	if raw, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", ".keychain-antigravity.dat")); err == nil && len(raw) > 0 {
-		mainRaw = raw
+	var creds antigravityHostCreds
+	if raw, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", ".keychain-antigravity-unified.dat")); err == nil && len(raw) > 0 {
+		creds.UnifiedRaw = raw
 	}
-	return mainRaw, nil
+	if raw, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", ".keychain-antigravity.dat")); err == nil && len(raw) > 0 {
+		creds.MainRaw = raw
+	}
+	return creds
+}
+
+func hasAntigravityVaultSnapshot(vaultDir string) bool {
+	if _, err := os.Stat(filepath.Join(vaultDir, agyUnifiedVaultFile)); err == nil {
+		return true
+	}
+	if _, err := os.Stat(ProfileAuthFilePath(types.RuntimeAntigravity, vaultDir)); err == nil {
+		return true
+	}
+	return false
+}
+
+func hostUsesAntigravityUnified(home string) bool {
+	if len(darwinKeychainReadAccount(agyKeychainService, agyKeychainUnifiedAccount)) > 0 {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gemini", agyUnifiedSessionMarker)); err == nil {
+		return true
+	}
+	return false
+}
+
+func ensureAntigravityUnifiedMarker(home string) error {
+	markerPath := filepath.Join(home, ".gemini", agyUnifiedSessionMarker)
+	if _, err := os.Stat(markerPath); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(markerPath), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(markerPath, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// promoteAntigravityPayloadToUnified injects `"unified": true` into a legacy go-keyring-base64 JSON payload
+// so an older vault snapshot can be restored into the antigravity-unified keychain slot.
+func promoteAntigravityPayloadToUnified(raw []byte) []byte {
+	s := strings.TrimSpace(string(raw))
+	const prefix = "go-keyring-base64:"
+	hasPrefix := strings.HasPrefix(s, prefix)
+	var payload []byte
+	if hasPrefix {
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(s, prefix))
+		if err != nil {
+			return raw
+		}
+		payload = decoded
+	} else {
+		payload = []byte(s)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(payload, &doc); err != nil || doc == nil {
+		return raw
+	}
+	doc["unified"] = true
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	if hasPrefix {
+		return []byte(prefix + base64.StdEncoding.EncodeToString(encoded))
+	}
+	return encoded
 }
 
 // parseAntigravityKeychainEmail extracts id_token_email (or email) from a go-keyring-base64 or raw JSON payload.

@@ -169,6 +169,7 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 	if err != nil {
 		return types.AgentRuntimeStatus{}, err
 	}
+	prevActiveID := s.Profiles.ActiveProfileID(id)
 	if s.shouldAutoScanHost() {
 		s.Profiles.AutoScanAndLink(id)
 	}
@@ -180,6 +181,9 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 		activeProfLabel = activeProf.Label
 	} else {
 		activeProfLabel = s.Profiles.SystemLabel(id)
+	}
+	if activeProfID != prevActiveID {
+		s.invalidateRuntimeCaches(id)
 	}
 	status := types.AgentRuntimeStatus{
 		ID:                   id,
