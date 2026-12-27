@@ -607,7 +607,7 @@ func formatAgentFanTooltip(rt trayRuntime, now int64) string {
 		} else {
 			line = fmt.Sprintf("%s: %d%%", label, pct)
 			if l.ResetsAt > now {
-				line += fmt.Sprintf(" (resets %s)", time.Unix(l.ResetsAt, 0).Local().Format("2 Jan, 15:04"))
+				line += fmt.Sprintf(" (resets %s)", core.FormatResetTime(l.ResetsAt))
 			}
 		}
 		lines = append(lines, line)

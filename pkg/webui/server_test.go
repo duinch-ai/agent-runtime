@@ -296,9 +296,13 @@ func TestRemotePasswordAndTOTPAuth(t *testing.T) {
 		t.Fatalf("totp setup failed: %d", rec.Code)
 	}
 	var setupResp struct {
-		Secret string `json:"secret"`
+		Secret    string `json:"secret"`
+		QRDataURL string `json:"qrDataUrl"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &setupResp)
+	if !strings.HasPrefix(setupResp.QRDataURL, "data:image/png;base64,") {
+		t.Fatalf("expected qrDataUrl PNG data URL, got %q", setupResp.QRDataURL)
+	}
 	code, ok := generateTOTPCodeAt(setupResp.Secret, time.Now())
 	if !ok || len(code) != 6 {
 		t.Fatalf("failed to generate totp code")

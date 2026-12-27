@@ -8,12 +8,15 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
+
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 const pbkdf2Iterations = 100_000
@@ -97,4 +100,12 @@ func verifyTOTPCode(secret, code string, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+func generateTOTPQRDataURL(otpauthURL string) (string, error) {
+	png, err := qrcode.Encode(otpauthURL, qrcode.Medium, 192)
+	if err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), nil
 }

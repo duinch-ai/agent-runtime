@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 type AgentRuntimeID string
@@ -80,6 +81,20 @@ type AgentUsageLimit struct {
 	UsedPercent   float64 `json:"usedPercent"`
 	WindowMinutes int     `json:"windowMinutes,omitempty"`
 	ResetsAt      int64   `json:"resetsAt,omitempty"`
+}
+
+// FormatResetTime formats a Unix reset timestamp in local time, rounding up to
+// the next minute when seconds > 0 so the displayed minute is never earlier
+// than the actual reset instant.
+func FormatResetTime(resetsAt int64) string {
+	if resetsAt <= 0 {
+		return ""
+	}
+	t := time.Unix(resetsAt, 0).Local()
+	if t.Second() > 0 || t.Nanosecond() > 0 {
+		t = t.Truncate(time.Minute).Add(time.Minute)
+	}
+	return t.Format("2 Jan, 15:04")
 }
 
 type AgentModel struct {

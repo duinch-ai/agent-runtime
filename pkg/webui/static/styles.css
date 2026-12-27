@@ -948,6 +948,136 @@ body.embed .shell {
   margin-top: 14px;
 }
 
+.security-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.security-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.security-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.security-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.security-status {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.security-status.on {
+  color: var(--success, #4ade80);
+}
+
+.security-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.security-inline input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: #141416;
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+
+.security-inline input:focus {
+  border-color: var(--accent);
+}
+
+.security-inline .btn {
+  height: 34px;
+  padding: 0 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.security-totp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.security-totp-actions .btn {
+  height: 34px;
+  padding: 0 12px;
+}
+
+.security-totp-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+  align-items: center;
+}
+
+.security-qr-img {
+  width: 124px;
+  height: 124px;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 5px;
+  display: block;
+  box-sizing: border-box;
+}
+
+.security-totp-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.security-secret-code {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-strong);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+@media (max-width: 480px) {
+  .security-totp-grid {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .security-totp-side {
+    width: 100%;
+  }
+}
+
 .form-error {
   padding: 8px 10px;
   border-radius: 8px;

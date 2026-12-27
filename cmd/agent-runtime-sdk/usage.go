@@ -209,7 +209,7 @@ func formatTerminalLimitRow(l types.AgentUsageLimit, now int64, colorEnabled boo
 
 	resetStr := ""
 	if l.ResetsAt > now {
-		resetStr = " " + ansiMuted("· resets "+time.Unix(l.ResetsAt, 0).Local().Format("2 Jan, 15:04"), colorEnabled)
+		resetStr = " " + ansiMuted("· resets "+types.FormatResetTime(l.ResetsAt), colorEnabled)
 	}
 	return fmt.Sprintf("  %-11s [%s] %s%s", label, bar, pctStr, resetStr)
 }

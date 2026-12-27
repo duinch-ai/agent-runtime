@@ -100,3 +100,9 @@ func RegisterACP(def RuntimeDefinition) {
 func UnregisterACP(id RuntimeID) {
 	discovery.UnregisterAcpAgent(id)
 }
+
+// FormatResetTime formats a Unix reset timestamp in local time, rounding up to
+// the next minute when seconds > 0.
+func FormatResetTime(resetsAt int64) string {
+	return types.FormatResetTime(resetsAt)
+}

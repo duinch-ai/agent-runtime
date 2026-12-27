@@ -315,9 +315,16 @@ func (s *Server) handleSetupTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to generate secret")
 		return
 	}
+	otpauthURL := buildOTPAuthURI(secret)
+	qrDataURL, err := generateTOTPQRDataURL(otpauthURL)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to generate qr code")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"secret":     secret,
-		"otpauthUrl": buildOTPAuthURI(secret),
+		"otpauthUrl": otpauthURL,
+		"qrDataUrl":  qrDataURL,
 	})
 }
 
