@@ -483,18 +483,42 @@
     const diffSec = Math.floor((d.getTime() - now.getTime()) / 1000);
     const displayDate = new Date(Math.ceil(resetsAt / 60) * 60 * 1000);
 
-    const full = displayDate.toLocaleString(undefined, {
-      day: "numeric",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    const dd = String(displayDate.getDate()).padStart(2, "0");
+    const mm = String(displayDate.getMonth() + 1).padStart(2, "0");
+    const hh = String(displayDate.getHours()).padStart(2, "0");
+    const mi = String(displayDate.getMinutes()).padStart(2, "0");
+    const formatted = state.lang === "vi"
+      ? `${dd}/${mm} ${hh}:${mi}`
+      : displayDate.toLocaleString("en-US", {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        });
 
     if (diffSec <= 0) {
-      return { short: "refreshed", full: `Refreshed at ${full}` };
+      return {
+        short: state.lang === "vi" ? "đã làm mới" : "refreshed",
+        full: state.lang === "vi" ? `Đã làm mới lúc ${formatted}` : `Refreshed at ${formatted}`,
+      };
     }
-    return { short: `resets ${full}`, full: `Resets at ${full}` };
+    return {
+      short: `reset ${formatted}`,
+      full: state.lang === "vi" ? `Làm mới lúc ${formatted}` : `Resets at ${formatted}`,
+    };
+  }
+
+  function isDesktopViewport() {
+    return typeof window !== "undefined" && window.matchMedia && window.matchMedia("(min-width: 1024px)").matches;
+  }
+
+  function normalizeLimitLabel(l) {
+    return (l.label || l.id || "Limit").replace(/^3P\b/i, "Claude");
+  }
+
+  function isLimitUnavailable(l) {
+    return limitPct(l) === 0 && (!l.resetsAt || l.resetsAt <= 0);
   }
 
   // A window whose reset time has passed has refilled, even if the cached probe predates the reset.
@@ -509,16 +533,18 @@
 
   function renderLimits(limits, { showReset = false, runtimeId = null } = {}) {
     if (!limits || !limits.length) return "";
+    const activeLimits = limits.filter((l) => !isLimitUnavailable(l));
+    if (!activeLimits.length) return "";
     const expanded = Boolean(runtimeId && state.limitsExpandedByRuntime.has(runtimeId));
-    const visible = expanded ? limits : limits.slice(0, 2);
-    const moreCount = limits.length - 2;
+    const visible = expanded ? activeLimits : activeLimits.slice(0, 2);
+    const moreCount = activeLimits.length - 2;
     const toggleLabel = expanded
       ? t("less")
       : state.lang === "vi"
         ? `+${moreCount} hạn mức`
         : `+${moreCount} more`;
     const toggleBtn =
-      limits.length > 2 && runtimeId
+      activeLimits.length > 2 && runtimeId
         ? `<button type="button" class="limits-toggle-btn ${expanded ? "expanded" : ""}" data-toggle-limits="${esc(runtimeId)}" aria-expanded="${expanded}" aria-label="${expanded ? "Show fewer limits" : `Show ${moreCount} more limits`}" title="${expanded ? "Show less" : `Show ${moreCount} more`}">
             <span class="limits-toggle-label">${esc(toggleLabel)}</span>
             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -528,9 +554,8 @@
       ${visible
         .map((l) => {
           const pct = limitPct(l);
-          const label = (l.label || l.id || "Limit").replace(/^3P\b/i, "Claude");
+          const label = normalizeLimitLabel(l);
           const reset = formatResetTime(l.resetsAt);
-          const unavailable = pct === 0 && (!l.resetsAt || l.resetsAt <= 0);
           const resetHtml =
             showReset && reset.short
               ? `<span class="limit-reset" title="${esc(reset.full)}">${esc(reset.short)}</span>`
@@ -538,7 +563,7 @@
           return `<div class="limit-item ${showReset ? "with-reset" : ""}" ${reset.full ? `title="${esc(reset.full)}"` : ""}>
             <span>${esc(label)}</span>
             <div class="limit-bar"><div class="limit-fill ${fanToneClass(pct)}" style="width:${pct}%"></div></div>
-            <span class="limit-pct">${unavailable ? "--" : `${pct}%`}</span>
+            <span class="limit-pct">${pct}%</span>
             ${resetHtml}
           </div>`;
         })
@@ -1590,8 +1615,119 @@
           </div>
         </div>`;
 
+    const useDesktopTable = isDesktopViewport() && profiles.length > 0 && !isSysActive;
+    let desktopTableHtml = "";
+    if (useDesktopTable) {
+      const limitColumns = [];
+      const seenCol = new Set();
+      for (const p of profiles) {
+        const isActive = activeId === p.id;
+        const pLimits = (p.limits && p.limits.length) ? p.limits : (isActive && rt.limits?.length ? rt.limits : []);
+        for (const l of pLimits) {
+          const colLabel = normalizeLimitLabel(l);
+          if (!seenCol.has(colLabel) && limitColumns.length < 4) {
+            seenCol.add(colLabel);
+            limitColumns.push(colLabel);
+          }
+        }
+      }
+      const totalCols = 3 + limitColumns.length;
+      const tableRows = [];
+      for (let pIdx = 0; pIdx < profiles.length; pIdx++) {
+        const p = profiles[pIdx];
+        const isActive = activeId === p.id;
+        const isSignedIn = p.authStatus === "signed-in" || p.hasSnapshot;
+        const authPill = !isSignedIn ? `<span class="pill pill-warn">Signed out</span>` : "";
+        const priorityPill = autoSwitch ? `<span class="pill pill-priority">#${pIdx + 1}</span>` : "";
+        const profBadges = `${priorityPill}${authPill}`;
+        const subMeta = [];
+        if (p.account && p.account !== p.label) subMeta.push(p.account);
+        if (p.billing && p.billing !== "unknown") {
+          subMeta.push(p.billing === "subscription" ? "Sub" : p.billing);
+        }
+        const profLimits = (p.limits && p.limits.length) ? p.limits : (isActive && rt.limits?.length ? rt.limits : []);
+        const limitByLabel = new Map(profLimits.map((l) => [normalizeLimitLabel(l), l]));
+        const isEditing = state.editingProfileId === p.id;
+        const isMenuOpen = state.openMenuProfileId === p.id;
+        const isLoggingIn = state.loginProfileId === p.id;
+        const profPendingKey = `profile:${rt.id}:${p.id}`;
+        const isProfPending = isPending(profPendingKey);
+        const profPendingLabel = state.pendingLabels.get(profPendingKey) || t("loading");
+        const canDrag = !smartSort && !isReordering && !isProfPending && profiles.length > 1 && !isEditing && !isLoggingIn;
+        const dragHandleBtn = canDrag
+          ? `<button type="button" class="btn btn-secondary btn-sm btn-icon-drag" data-drag-handle="${esc(p.id)}" title="Drag to reorder (or press ↑ / ↓)" aria-label="Drag to reorder">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/>
+                <circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/>
+                <circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/>
+              </svg>
+            </button>`
+          : "";
+
+        const quotaCells = limitColumns
+          .map((col) => {
+            const l = limitByLabel.get(col);
+            if (!l || isLimitUnavailable(l)) {
+              return `<td class="accounts-col-quota"><span class="table-quota-empty">—</span></td>`;
+            }
+            const pct = limitPct(l);
+            const reset = formatResetTime(l.resetsAt);
+            return `<td class="accounts-col-quota">
+              <div class="table-quota-cell" ${reset.full ? `title="${esc(reset.full)}"` : ""}>
+                <div class="table-quota-bar"><div class="limit-fill ${fanToneClass(pct)}" style="width:${pct}%"></div></div>
+                <span class="table-quota-pct">${pct}%</span>
+              </div>
+            </td>`;
+          })
+          .join("");
+
+        tableRows.push(`<tr class="accounts-table-row ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isProfPending ? "is-pending" : ""}" data-profile-id="${esc(p.id)}" ${canDrag ? `draggable="true"` : ""}>
+          <td class="accounts-col-account">
+            ${renderProfileTitle(p.id, p.label, profBadges, isActive)}
+            ${subMeta.length && !isEditing ? `<div class="table-account-sub">${esc(subMeta.join(" · "))}</div>` : ""}
+          </td>
+          ${quotaCells}
+          <td class="accounts-col-time">${p.lastUsedAt ? `<span class="table-last-used" title="${esc(formatTime(p.lastUsedAt))}">${esc(formatCompactTime(p.lastUsedAt))}</span>` : `<span class="table-quota-empty">—</span>`}</td>
+          <td class="accounts-col-actions">
+            ${
+              !isEditing
+                ? `<div class="profile-actions">
+                    ${isProfPending ? `<span class="pending-pill">${spinnerHtml()}${esc(profPendingLabel)}</span>` : ""}
+                    ${!isProfPending ? dragHandleBtn : ""}
+                    ${!isProfPending && isActive ? `<span class="btn btn-sm btn-active-state">${esc(t("active"))}</span>` : ""}
+                    ${!isProfPending && !isActive && isSignedIn ? `<button type="button" class="btn btn-secondary btn-sm btn-use-accent" data-switch-profile="${esc(p.id)}">${esc(t("use"))}</button>` : ""}
+                    ${!isProfPending && !isSignedIn && canLogin && !isLoggingIn ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="${esc(p.id)}">${esc(t("signIn"))}</button>` : ""}
+                    ${!isProfPending ? renderMoreMenu(p.id, { isSignedIn, isSystem: false }) : ""}
+                  </div>`
+                : ""
+            }
+          </td>
+        </tr>`);
+
+        if (isLoggingIn) {
+          tableRows.push(`<tr class="accounts-table-inline-row"><td colspan="${totalCols}">${renderInlineLoginPanel()}</td></tr>`);
+        }
+      }
+
+      desktopTableHtml = `<div class="accounts-table-wrap">
+        <table class="accounts-table">
+          <thead>
+            <tr>
+              <th class="accounts-col-account">${esc(t("account"))}</th>
+              ${limitColumns.map((col) => `<th class="accounts-col-quota">${esc(col)}</th>`).join("")}
+              <th class="accounts-col-time">${esc(state.lang === "vi" ? "Dùng lần cuối" : "Last used")}</th>
+              <th class="accounts-col-actions">${esc(state.lang === "vi" ? "Hành động" : "Actions")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tableRows.join("")}
+          </tbody>
+        </table>
+      </div>`;
+    }
+
     const bodyHtml = subTab === "list"
-      ? `<div class="profile-list">${rows.join("")}</div>${addFormHtml}`
+      ? `${useDesktopTable ? desktopTableHtml : `<div class="profile-list">${rows.join("")}</div>`}${addFormHtml}`
       : historyEntries.length
         ? `<div class="history-list">
             ${historyEntries
@@ -1878,7 +2014,7 @@
     });
 
     let draggedProfileId = null;
-    detailView.querySelectorAll(".profile-item[draggable='true']").forEach((item) => {
+    detailView.querySelectorAll("[data-profile-id][draggable='true']").forEach((item) => {
       item.addEventListener("dragstart", (e) => {
         draggedProfileId = item.dataset.profileId || null;
         item.classList.add("dragging");
@@ -1909,7 +2045,7 @@
       });
       item.addEventListener("dragend", () => {
         draggedProfileId = null;
-        detailView.querySelectorAll(".profile-item").forEach((el) => {
+        detailView.querySelectorAll("[data-profile-id]").forEach((el) => {
           el.classList.remove("dragging", "drag-over");
         });
       });
@@ -3623,6 +3759,21 @@
       if (securityTotpSetupBtn) securityTotpSetupBtn.disabled = false;
     }
   });
+
+  // Re-render Accounts table <-> mobile cards when resizing across the 1024px tablet/desktop breakpoint.
+  if (typeof window !== "undefined" && window.matchMedia) {
+    const desktopMQ = window.matchMedia("(min-width: 1024px)");
+    const onDesktopChange = () => {
+      if (state.selectedId && state.detailTab === "accounts") {
+        renderDetail();
+      }
+    };
+    if (desktopMQ.addEventListener) {
+      desktopMQ.addEventListener("change", onDesktopChange);
+    } else if (desktopMQ.addListener) {
+      desktopMQ.addListener(onDesktopChange);
+    }
+  }
 
   // Load cached runtime status immediately on open; use Refresh / Recheck for forced re-probes.
   syncAuthStatus();

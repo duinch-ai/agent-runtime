@@ -12,9 +12,13 @@ import (
 	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
 
-func makeTestAgyPayload(email, token string, unified bool) []byte {
+func makeTestAgyPayload(email, token string, unified bool, withExpiresIn bool) []byte {
+	tok := map[string]any{"access_token": token}
+	if withExpiresIn {
+		tok["expires_in"] = 3599
+	}
 	doc := map[string]any{
-		"token":          map[string]string{"access_token": token},
+		"token":          tok,
 		"auth_method":    "consumer",
 		"id_token_email": email,
 		"writer_id":      "test-writer",
@@ -26,27 +30,18 @@ func makeTestAgyPayload(email, token string, unified bool) []byte {
 	return []byte("go-keyring-base64:" + base64.StdEncoding.EncodeToString(raw))
 }
 
-func TestPromoteAntigravityPayloadToUnified(t *testing.T) {
-	legacy := makeTestAgyPayload("legacy@gmail.com", "tok-legacy", false)
-	promoted := promoteAntigravityPayloadToUnified(legacy)
-
-	const prefix = "go-keyring-base64:"
-	if !bytes.HasPrefix(promoted, []byte(prefix)) {
-		t.Fatalf("expected go-keyring-base64 prefix, got %q", string(promoted))
+func TestIsLegacyAntigravityPayload(t *testing.T) {
+	trueUnified := makeTestAgyPayload("unified@gmail.com", "tok-u", true, false)
+	if isLegacyAntigravityPayload(trueUnified) {
+		t.Fatalf("expected true unified payload not to be flagged as legacy")
 	}
-	decoded, err := base64.StdEncoding.DecodeString(string(promoted[len(prefix):]))
-	if err != nil {
-		t.Fatalf("decode promoted payload: %v", err)
+	legacy := makeTestAgyPayload("legacy@gmail.com", "tok-l", false, true)
+	if !isLegacyAntigravityPayload(legacy) {
+		t.Fatalf("expected legacy payload to be flagged as legacy")
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(decoded, &doc); err != nil {
-		t.Fatalf("unmarshal promoted payload: %v", err)
-	}
-	if u, _ := doc["unified"].(bool); !u {
-		t.Fatalf("expected unified=true in promoted payload, got %v", doc)
-	}
-	if email := parseAntigravityKeychainEmail(promoted); email != "legacy@gmail.com" {
-		t.Fatalf("expected email preserved, got %q", email)
+	poisonedUnified := makeTestAgyPayload("poisoned@gmail.com", "tok-p", true, true)
+	if !isLegacyAntigravityPayload(poisonedUnified) {
+		t.Fatalf("expected poisoned promoted unified payload (with expires_in) to be flagged as legacy")
 	}
 }
 
@@ -91,7 +86,7 @@ func TestAntigravityUnifiedKeychainAutoScanSwitchAndLegacyPromote(t *testing.T) 
 	store := NewAgentProfileStore(dataDir)
 
 	// 1. Account 1 signed in via antigravity-unified (no legacy keys present).
-	acc1 := makeTestAgyPayload("one@gmail.com", "tok-1", true)
+	acc1 := makeTestAgyPayload("one@gmail.com", "tok-1", true, false)
 	fakeKeychain[kcKey(agyKeychainService, agyKeychainUnifiedAccount)] = acc1
 
 	store.AutoScanAndLink(types.RuntimeAntigravity)
@@ -102,7 +97,7 @@ func TestAntigravityUnifiedKeychainAutoScanSwitchAndLegacyPromote(t *testing.T) 
 	p1ID := profs[0].ID
 
 	// 2. User switches Antigravity account on host -> antigravity-unified updated to Account 2.
-	acc2 := makeTestAgyPayload("two@gmail.com", "tok-2", true)
+	acc2 := makeTestAgyPayload("two@gmail.com", "tok-2", true, false)
 	fakeKeychain[kcKey(agyKeychainService, agyKeychainUnifiedAccount)] = acc2
 
 	store.AutoScanAndLink(types.RuntimeAntigravity)
@@ -125,21 +120,37 @@ func TestAntigravityUnifiedKeychainAutoScanSwitchAndLegacyPromote(t *testing.T) 
 	}
 
 	// 4. Legacy snapshot profile (only keychain-antigravity.dat) switched while host uses unified:
-	// must promote into antigravity-unified so modern agy/Antigravity sees the switch.
+	// must reject instead of promoting an incompatible OAuth client token, and keep host keychain intact.
 	legacyDir := filepath.Join(dataDir, "legacy-snap")
 	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	legacyRaw := makeTestAgyPayload("legacy@gmail.com", "tok-legacy", false)
+	legacyRaw := makeTestAgyPayload("legacy@gmail.com", "tok-legacy", false, true)
 	if err := os.WriteFile(ProfileAuthFilePath(types.RuntimeAntigravity, legacyDir), legacyRaw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := LinkProfileToHost(types.RuntimeAntigravity, legacyDir, ""); err != nil {
-		t.Fatalf("LinkProfileToHost legacy snapshot failed: %v", err)
+	if err := LinkProfileToHost(types.RuntimeAntigravity, legacyDir, ""); err == nil {
+		t.Fatalf("expected LinkProfileToHost to reject legacy-only snapshot when host uses unified auth")
 	}
-	gotPromoted := fakeKeychain[kcKey(agyKeychainService, agyKeychainUnifiedAccount)]
-	if parseAntigravityKeychainEmail(gotPromoted) != "legacy@gmail.com" {
-		t.Fatalf("expected legacy snapshot promoted to antigravity-unified, got email=%q", parseAntigravityKeychainEmail(gotPromoted))
+	if !bytes.Equal(fakeKeychain[kcKey(agyKeychainService, agyKeychainUnifiedAccount)], acc1) {
+		t.Fatalf("expected host antigravity-unified to remain intact after rejected legacy switch")
+	}
+
+	// 4b. Poisoned unified snapshot (previously promoted from legacy, containing token.expires_in):
+	// must also reject and leave host keychain intact.
+	poisonedDir := filepath.Join(dataDir, "poisoned-snap")
+	if err := os.MkdirAll(poisonedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	poisonedRaw := makeTestAgyPayload("poisoned@gmail.com", "tok-poisoned", true, true)
+	if err := os.WriteFile(filepath.Join(poisonedDir, agyUnifiedVaultFile), poisonedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkProfileToHost(types.RuntimeAntigravity, poisonedDir, ""); err == nil {
+		t.Fatalf("expected LinkProfileToHost to reject poisoned legacy-promoted unified snapshot")
+	}
+	if !bytes.Equal(fakeKeychain[kcKey(agyKeychainService, agyKeychainUnifiedAccount)], acc1) {
+		t.Fatalf("expected host antigravity-unified to remain intact after rejected poisoned switch")
 	}
 
 	// 5. Logout clears antigravity-unified as well as legacy keys.

@@ -439,6 +439,9 @@ func LinkProfileToHost(rt types.AgentRuntimeID, vaultDir, homeDir string) error 
 		}
 		if useKeychain {
 			if len(unifiedRaw) > 0 {
+				if isLegacyAntigravityPayload(unifiedRaw) {
+					return errors.New("saved Antigravity snapshot uses a legacy OAuth client that cannot refresh unified sessions; please sign in again on this account")
+				}
 				if err := darwinKeychainWriteAccount(agyKeychainService, agyKeychainUnifiedAccount, unifiedRaw); err != nil {
 					return fmt.Errorf("write antigravity-unified keychain: %w", err)
 				}
@@ -456,16 +459,12 @@ func LinkProfileToHost(rt types.AgentRuntimeID, vaultDir, homeDir string) error 
 				return nil
 			}
 			// Legacy snapshot (captured before Antigravity migrated to antigravity-unified):
-			// if the host is currently using unified auth, promote this snapshot so agy/Antigravity switches too.
-			if hostUsesAntigravityUnified(home) && len(mainRaw) > 0 {
-				promoted := promoteAntigravityPayloadToUnified(mainRaw)
-				if err := darwinKeychainWriteAccount(agyKeychainService, agyKeychainUnifiedAccount, promoted); err != nil {
-					return fmt.Errorf("write antigravity-unified keychain: %w", err)
-				}
-				_ = ensureAntigravityUnifiedMarker(home)
-			} else {
-				darwinKeychainDeleteAccount(agyKeychainService, agyKeychainUnifiedAccount)
+			// do NOT promote legacy OAuth tokens into antigravity-unified — they belong to a different
+			// OAuth client and fail token refresh with oauth2 "unauthorized_client", logging Antigravity out.
+			if hostUsesAntigravityUnified(home) {
+				return errors.New("saved Antigravity snapshot is legacy-only and incompatible with unified auth; please sign in again on this account")
 			}
+			darwinKeychainDeleteAccount(agyKeychainService, agyKeychainUnifiedAccount)
 			if len(mainRaw) > 0 {
 				if err := darwinKeychainWriteAccount(agyKeychainService, agyKeychainAccount, mainRaw); err != nil {
 					return fmt.Errorf("write antigravity keychain: %w", err)
@@ -838,35 +837,41 @@ func ensureAntigravityUnifiedMarker(home string) error {
 	return f.Close()
 }
 
-// promoteAntigravityPayloadToUnified injects `"unified": true` into a legacy go-keyring-base64 JSON payload
-// so an older vault snapshot can be restored into the antigravity-unified keychain slot.
-func promoteAntigravityPayloadToUnified(raw []byte) []byte {
+// isLegacyAntigravityPayload detects Antigravity keychain payloads issued by the legacy OAuth client
+// (which include token.expires_in or lack unified=true) so we never write them into antigravity-unified
+// where refresh fails with oauth2 "unauthorized_client".
+func isLegacyAntigravityPayload(raw []byte) bool {
 	s := strings.TrimSpace(string(raw))
+	if s == "" {
+		return false
+	}
 	const prefix = "go-keyring-base64:"
-	hasPrefix := strings.HasPrefix(s, prefix)
 	var payload []byte
-	if hasPrefix {
+	if strings.HasPrefix(s, prefix) {
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(s, prefix))
 		if err != nil {
-			return raw
+			return false
 		}
 		payload = decoded
 	} else {
 		payload = []byte(s)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(payload, &doc); err != nil || doc == nil {
-		return raw
+	var doc struct {
+		Unified bool                   `json:"unified"`
+		Token   map[string]interface{} `json:"token"`
 	}
-	doc["unified"] = true
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		return raw
+	if err := json.Unmarshal(payload, &doc); err != nil {
+		return false
 	}
-	if hasPrefix {
-		return []byte(prefix + base64.StdEncoding.EncodeToString(encoded))
+	if !doc.Unified {
+		return true
 	}
-	return encoded
+	if doc.Token != nil {
+		if _, hasExpiresIn := doc.Token["expires_in"]; hasExpiresIn {
+			return true
+		}
+	}
+	return false
 }
 
 // parseAntigravityKeychainEmail extracts id_token_email (or email) from a go-keyring-base64 or raw JSON payload.
