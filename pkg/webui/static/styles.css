@@ -1038,15 +1038,18 @@ body.embed .shell {
 .security-inline input {
   flex: 1;
   min-width: 0;
-  height: 34px;
+  height: 36px;
   box-sizing: border-box;
-  padding: 0 10px;
+  padding: 0 11px;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
   background: #141416;
   color: var(--text);
   font-size: 13px;
+  line-height: normal;
   font-family: inherit;
+  -webkit-appearance: none;
+  appearance: none;
   outline: none;
 }
 
@@ -1055,8 +1058,12 @@ body.embed .shell {
 }
 
 .security-inline .btn {
-  height: 34px;
-  padding: 0 12px;
+  height: 36px;
+  padding: 0 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   white-space: nowrap;
   flex-shrink: 0;
 }
