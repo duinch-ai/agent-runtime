@@ -201,6 +201,10 @@
     }
     const settingsTitle = document.getElementById("settings-modal-title");
     if (settingsTitle) settingsTitle.textContent = state.lang === "vi" ? "Cài đặt" : "Settings";
+    const sidebarSettingsLabel = document.getElementById("sidebar-settings-label");
+    if (sidebarSettingsLabel) sidebarSettingsLabel.textContent = state.lang === "vi" ? "Cài đặt" : "Settings";
+    const sidebarAcpLabel = document.getElementById("sidebar-acp-label");
+    if (sidebarAcpLabel) sidebarAcpLabel.textContent = t("customAcpTitle");
     const settingsBackLabel = document.getElementById("settings-back-label");
     if (settingsBackLabel) settingsBackLabel.textContent = t("pageTitle");
     const openSettingsBtn = document.getElementById("open-settings-btn");
@@ -263,6 +267,11 @@
     if (urlLink && hasURL) {
       urlLink.href = headerTunnelState.url;
       urlLink.textContent = headerTunnelState.url;
+    }
+    const tsBadge = document.getElementById("sidebar-ts-badge");
+    if (tsBadge) {
+      tsBadge.classList.toggle("hidden", !headerTunnelState.running);
+      if (headerTunnelState.url) tsBadge.title = headerTunnelState.url;
     }
   }
 
@@ -694,6 +703,37 @@
     </div>`;
   }
 
+  function runtimeHealthInfo(rt) {
+    const isVi = state.lang === "vi";
+    if (!rt.installed) {
+      return { tone: "idle", label: isVi ? "Chưa cài đặt" : "Not installed" };
+    }
+    if (hasDiagnostic(rt, "runtime-incompatible")) {
+      return { tone: "warn", label: isVi ? "Không tương thích" : "Incompatible" };
+    }
+    if (hasDiagnostic(rt, "signed-out") || rt.auth?.status === "signed-out") {
+      return { tone: "warn", label: isVi ? "Chưa đăng nhập" : "Signed out" };
+    }
+    const activeLimits = (rt.limits || []).filter((l) => !isLimitUnavailable(l));
+    if (!activeLimits.length) {
+      return { tone: "idle", label: isVi ? "Không giới hạn" : "Unlimited" };
+    }
+    const maxPct = Math.max(...activeLimits.map((l) => limitPct(l)));
+    if (maxPct >= 95) {
+      return { tone: "crit", label: isVi ? "Hết hạn mức" : "Limit reached" };
+    }
+    if (maxPct >= 75) {
+      return { tone: "warn", label: isVi ? "Sắp đầy" : "Near limit" };
+    }
+    return { tone: "ok", label: isVi ? "Sẵn sàng" : "Ready" };
+  }
+
+  function renderHealthPill(rt) {
+    const info = runtimeHealthInfo(rt);
+    const hasDot = info.tone !== "idle";
+    return `<span class="health-pill health-pill-${info.tone}">${hasDot ? `<span class="health-pill-dot" aria-hidden="true"></span>` : ""}${esc(info.label)}</span>`;
+  }
+
   function renderList() {
     const availabilityRank = (rt) => {
       if (!rt.installed) return 2;
@@ -717,27 +757,62 @@
             <span class="slider"></span>
           </label>`
         : "";
-      return `<div class="runtime-row ${state.allowToggle ? "" : "no-toggle"}" role="listitem" data-runtime-id="${esc(rt.id)}">
-        <div class="row-left">
-          <div class="brand-icon">${brandIcon(rt.id)}</div>
-          <div class="row-info">
-            <div class="row-title-line">
-              <span class="row-title">${esc(rt.name)}</span>
-              ${statusBadges(rt)}
+      const primaryLimit = isSignedIn && (rt.limits || []).length ? rt.limits[0] : null;
+      const primaryPct = primaryLimit && !isLimitUnavailable(primaryLimit) ? limitPct(primaryLimit) : null;
+      const health = runtimeHealthInfo(rt);
+      const dotTone = health.tone === "crit" ? "crit" : health.tone === "warn" ? "warn" : "ok";
+      const isSelectedRow = state.selectedId === rt.id;
+      const profCount = Math.max(Number(rt.profilesCount || 0), (rt.profiles || []).length, isSignedIn ? 1 : 0);
+      const activeLimits = isSignedIn ? (rt.limits || []).filter((l) => !isLimitUnavailable(l)).slice(0, 2) : [];
+      const bentoLimitsHtml = activeLimits.length
+        ? `<div class="bento-card-limits">
+            ${activeLimits
+              .map((l) => {
+                const pct = limitPct(l);
+                const lbl = normalizeLimitLabel(l);
+                const reset = formatResetTime(l.resetsAt);
+                return `<div class="bento-limit-row">
+                  <div class="bento-limit-head">
+                    <span class="bento-limit-label">${esc(lbl)}</span>
+                    <span class="bento-limit-meta">
+                      ${reset.short ? `<span class="bento-limit-reset">${esc(reset.short)}</span>` : ""}
+                      <strong class="bento-limit-pct">${pct}%</strong>
+                    </span>
+                  </div>
+                  <div class="limit-bar"><div class="limit-fill ${fanToneClass(pct)}" style="width:${pct}%"></div></div>
+                </div>`;
+              })
+              .join("")}
+          </div>`
+        : `<div class="bento-card-limits bento-card-limits-empty">${esc(
+            !isSignedIn
+              ? (state.lang === "vi" ? "Chưa đăng nhập tài khoản" : "No signed-in account")
+              : (state.lang === "vi" ? "Không có giới hạn quota theo phiên" : "No session quota limits")
+          )}</div>`;
+
+      return `<div class="runtime-row bento-tone-${health.tone} ${state.allowToggle ? "" : "no-toggle"} ${isSelectedRow ? "is-selected" : ""}" role="listitem" data-runtime-id="${esc(rt.id)}">
+        <div class="bento-card-top">
+          <div class="row-left">
+            <div class="brand-icon">${brandIcon(rt.id)}</div>
+            <div class="row-info">
+              <div class="row-title-line">
+                <span class="row-title">${esc(rt.name)}</span>
+                ${statusBadges(rt)}
+              </div>
+              <div class="row-subtitle ${sub.warn ? "warn" : ""}">${esc(sub.text)}</div>
             </div>
-            <div class="row-subtitle ${sub.warn ? "warn" : ""}">${esc(sub.text)}</div>
+          </div>
+          <div class="bento-status-wrap">${renderHealthPill(rt)}</div>
+          <div class="sidebar-metric">
+            ${primaryPct != null ? `<span class="sidebar-pct">${primaryPct}%</span>` : ""}
+            <span class="sidebar-dot sidebar-dot-${dotTone}" aria-hidden="true"></span>
           </div>
         </div>
-        <div class="row-account" title="${esc(accountLabel)}">${accountLabel ? esc(accountLabel) : `<span class="row-account-empty">—</span>`}</div>
-        <div class="row-usage">${isSignedIn ? renderUsageFan(rt.limits) : `<div class="row-usage-empty">—</div>`}</div>
-        <div class="row-controls">
-          ${toggleHtml}
-          <span class="chevron" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="9 18 15 12 9 6" />
-            </svg>
-          </span>
+        <div class="bento-card-meta">
+          <span class="bento-account-email">${accountLabel ? esc(accountLabel) : (rt.auth?.billing === "provider" ? "API Key" : "—")}</span>
+          <span class="bento-acc-badge">${profCount} acc</span>
         </div>
+        ${bentoLimitsHtml}
       </div>`;
     });
 
@@ -843,8 +918,15 @@
     state.loginProfileId = null;
     state.detailTab = initialTab || "overview";
     writeNavHash(id, state.detailTab);
-    listView.classList.add("hidden");
+    document.getElementById("settings-view")?.classList.add("hidden");
+    document.getElementById("sidebar-settings-btn")?.classList.remove("active");
+    if (isDesktopViewport()) {
+      listView.classList.remove("hidden");
+    } else {
+      listView.classList.add("hidden");
+    }
     detailView.classList.remove("hidden");
+    renderList();
     renderDetail();
     loadProfilesAndHistory(id, state.detailTab === "accounts");
     const rt = findRuntime(id);
@@ -1197,6 +1279,7 @@
             </div>
           </div>
           <div class="detail-actions">
+            ${renderHealthPill(rt)}
             ${
               rt.isPlugin && !isSignedIn
                 ? `<button id="remove-acp-btn" class="btn btn-danger btn-sm" type="button">Remove</button>`
@@ -2780,10 +2863,12 @@
           } else if (eventType === "runtime" && payload.id) {
             seenIds.add(payload.id);
             upsertRuntimeOrdered(payload);
-            if (state.selectedId) {
-              if (state.selectedId === payload.id) renderDetail();
+            const settingsOpen = !document.getElementById("settings-view")?.classList.contains("hidden");
+            if (isDesktopViewport() && !state.selectedId && !settingsOpen && payload.installed) {
+              openDetail(payload.id, "accounts");
             } else {
               renderList();
+              if (state.selectedId === payload.id) renderDetail();
             }
           }
         }
@@ -2806,10 +2891,13 @@
         state.activeLoadAbort = null;
         state.loadingRuntimes = false;
         refreshBtn.classList.remove("spinning");
-        if (state.selectedId) {
-          renderDetail();
-        } else if (state.runtimes.length > 0) {
-          renderList();
+        const settingsOpen = !document.getElementById("settings-view")?.classList.contains("hidden");
+        if (isDesktopViewport() && !state.selectedId && !settingsOpen && state.runtimes.length > 0) {
+          const firstRt = state.runtimes.find((r) => r.installed) || state.runtimes[0];
+          openDetail(firstRt.id, "accounts");
+        } else {
+          if (state.runtimes.length > 0) renderList();
+          if (state.selectedId) renderDetail();
         }
       }
     }
@@ -3144,9 +3232,15 @@
     applyStaticI18n();
     tunnelFormError?.classList.add("hidden");
 
-    listView.classList.add("hidden");
+    if (isDesktopViewport()) {
+      listView.classList.remove("hidden");
+    } else {
+      listView.classList.add("hidden");
+    }
     detailView.classList.add("hidden");
     settingsView.classList.remove("hidden");
+    document.getElementById("sidebar-settings-btn")?.classList.add("active");
+    renderList();
     if (updateHash) {
       history.replaceState(null, "", "#settings");
     }
@@ -3175,6 +3269,12 @@
   function closeSettingsModal(updateHash = true) {
     if (!settingsView || settingsView.classList.contains("hidden")) return;
     settingsView.classList.add("hidden");
+    document.getElementById("sidebar-settings-btn")?.classList.remove("active");
+    if (isDesktopViewport() && state.runtimes.length > 0) {
+      const firstRt = state.runtimes.find((r) => r.installed) || state.runtimes[0];
+      openDetail(firstRt.id, "accounts");
+      return;
+    }
     detailView.classList.add("hidden");
     listView.classList.remove("hidden");
     if (updateHash) {
@@ -3184,6 +3284,8 @@
   }
 
   openSettingsBtn?.addEventListener("click", () => openSettingsModal(true));
+  document.getElementById("sidebar-settings-btn")?.addEventListener("click", () => openSettingsModal(true));
+  document.getElementById("sidebar-acp-btn")?.addEventListener("click", openAcpModal);
   settingsBackBtn?.addEventListener("click", () => closeSettingsModal(true));
 
   settingsTsToggle?.addEventListener("change", async (e) => {
@@ -3497,13 +3599,27 @@
     showAuthModal();
   });
 
-  // Re-render Accounts table <-> mobile cards when resizing across the 1024px tablet/desktop breakpoint.
+  // Sync Split-View <-> Mobile 1-screen layout when resizing across 1024px.
   if (typeof window !== "undefined" && window.matchMedia) {
     const desktopMQ = window.matchMedia("(min-width: 1024px)");
     const onDesktopChange = () => {
-      if (state.selectedId && state.detailTab === "accounts") {
-        renderDetail();
+      const settingsOpen = !settingsView?.classList.contains("hidden");
+      if (desktopMQ.matches) {
+        listView.classList.remove("hidden");
+        if (!state.selectedId && !settingsOpen && state.runtimes.length > 0) {
+          const firstRt = state.runtimes.find((r) => r.installed) || state.runtimes[0];
+          openDetail(firstRt.id, "accounts");
+          return;
+        }
+      } else {
+        if (state.selectedId || settingsOpen) {
+          listView.classList.add("hidden");
+        } else {
+          listView.classList.remove("hidden");
+        }
       }
+      renderList();
+      if (state.selectedId) renderDetail();
     };
     if (desktopMQ.addEventListener) {
       desktopMQ.addEventListener("change", onDesktopChange);
@@ -3514,5 +3630,15 @@
 
   // Load cached runtime status immediately on open; use Refresh / Recheck for forced re-probes.
   syncAuthStatus();
+  apiJSON("/api/tunnel").then((d) => {
+    headerTunnelState = {
+      running: Boolean(d.running),
+      url: d.url || "",
+      service: d.service || "",
+      installed: d.installed !== false,
+      busy: false,
+    };
+    updateHeaderTunnelUI();
+  }).catch(() => {});
   loadRuntimes(false);
 })();
