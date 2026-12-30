@@ -106,27 +106,46 @@ body.embed .shell {
   justify-content: center;
   width: 36px;
   height: 36px;
-  border: 1px solid var(--border);
+  border: none;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.045);
+  background: rgba(255, 255, 255, 0.055);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease, color 140ms ease;
 }
 
 .icon-btn:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.1);
   color: var(--text);
+}
+
+.icon-btn {
+  position: relative;
 }
 
 .icon-btn svg {
   display: block;
 }
 
+/* Symmetric ring spinner centered on the button box (rotates exactly about its own center) */
 .icon-btn.spinning svg {
-  transform-origin: 50% 50%;
-  animation: spin 0.9s linear infinite;
+  visibility: hidden;
+  animation: none;
+}
+
+.icon-btn.spinning::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  box-sizing: border-box;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
 }
 
 @keyframes spin {
@@ -2566,14 +2585,13 @@ body.embed .shell {
   .auto-switch-toggle {
     padding: 4px 10px;
     border-radius: 999px;
-    border: 1px solid var(--border);
-    background: rgba(255, 255, 255, 0.03);
-    transition: border-color 140ms ease, background 140ms ease;
+    border: none;
+    background: rgba(255, 255, 255, 0.05);
+    transition: background 140ms ease;
   }
 
   .auto-switch-toggle:hover {
-    border-color: var(--border-strong);
-    background: rgba(255, 255, 255, 0.055);
+    background: rgba(255, 255, 255, 0.085);
   }
 
   .accounts-table-wrap {
