@@ -62,7 +62,7 @@ type registeredBridge struct {
 
 const (
 	modelsCacheTTL   = 24 * time.Hour
-	authCacheTTL     = 60 * time.Second
+	authCacheTTL     = 5 * time.Minute
 	autoScanCooldown = 10 * time.Second
 )
 

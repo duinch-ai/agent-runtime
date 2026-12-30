@@ -1,9 +1,11 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -235,9 +237,81 @@ func formatWindowLabel(mins int, fallback string) string {
 	}
 }
 
+// runAntigravityUsageCLI streams stdout from `agy usage --json` and returns as soon as a complete
+// JSON payload is emitted, avoiding hangs if `agy` stalls during post-command shutdown under launchd.
+func runAntigravityUsageCLI(ctx context.Context, binaryPath string, env map[string]string) (stdout, stderr string, code int) {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, binaryPath, "usage", "--json")
+	envSlice := make([]string, 0, len(env))
+	for k, v := range env {
+		envSlice = append(envSlice, k+"="+v)
+	}
+	cmd.Env = envSlice
+
+	outPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return RunCLI(ctx, binaryPath, []string{"usage", "--json"}, env, "")
+	}
+	var errBuf bytes.Buffer
+	cmd.Stderr = &errBuf
+	if err := cmd.Start(); err != nil {
+		return "", err.Error(), 1
+	}
+
+	var outBuf bytes.Buffer
+	buf := make([]byte, 4096)
+	gotValidJSON := false
+	for {
+		n, rerr := outPipe.Read(buf)
+		if n > 0 {
+			outBuf.Write(buf[:n])
+			trimmed := bytes.TrimSpace(outBuf.Bytes())
+			if len(trimmed) > 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' && json.Valid(trimmed) {
+				gotValidJSON = true
+				break
+			}
+		}
+		if rerr != nil {
+			if rerr != io.EOF {
+				break
+			}
+			break
+		}
+	}
+
+	if gotValidJSON {
+		// Give agy a brief grace window to exit cleanly, then force-kill if it stalls in shutdown.
+		done := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(400 * time.Millisecond):
+			cancel()
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			<-done
+		}
+		return outBuf.String(), errBuf.String(), 0
+	}
+
+	if err := cmd.Wait(); err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			return outBuf.String(), errBuf.String(), exitErr.ExitCode()
+		}
+		return outBuf.String(), errBuf.String(), 1
+	}
+	return outBuf.String(), errBuf.String(), 0
+}
+
 // ProbeAntigravityUsage runs `agy usage --json` once and extracts both auth status and quota limits.
 func ProbeAntigravityUsage(ctx context.Context, binaryPath string, env map[string]string) (types.AgentRuntimeAuth, []types.AgentUsageLimit) {
-	stdout, stderr, code := RunCLI(ctx, binaryPath, []string{"usage", "--json"}, env, "")
+	stdout, stderr, code := runAntigravityUsageCLI(ctx, binaryPath, env)
 	if code != 0 || strings.TrimSpace(stdout) == "" {
 		if agySignedOutRe.MatchString(stdout + "\n" + stderr) {
 			return types.AgentRuntimeAuth{Status: types.AuthSignedOut, Billing: types.BillingUnknown}, nil
