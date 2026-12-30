@@ -231,28 +231,6 @@
     document.querySelectorAll("button[data-set-lang]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.setLang === state.lang);
     });
-    const secTitle = document.getElementById("security-modal-title");
-    if (secTitle) secTitle.textContent = state.lang === "vi" ? "Bảo mật từ xa" : "Remote Security";
-    const secPwTitle = document.getElementById("security-pw-title");
-    if (secPwTitle) secPwTitle.textContent = state.lang === "vi" ? "Mật khẩu từ xa" : "Remote Password";
-    const secPwInput = document.getElementById("security-pw-input");
-    if (secPwInput) secPwInput.placeholder = state.lang === "vi" ? "Mật khẩu mới (tối thiểu 4 ký tự)…" : "New password (min 4 chars)…";
-    const secPwSave = document.getElementById("security-pw-save-btn");
-    if (secPwSave) secPwSave.textContent = state.lang === "vi" ? "Lưu" : "Save";
-    const secPwRemove = document.getElementById("security-pw-remove-btn");
-    if (secPwRemove) secPwRemove.textContent = state.lang === "vi" ? "Tắt" : "Disable";
-    const secTotpTitle = document.getElementById("security-totp-title");
-    if (secTotpTitle) secTotpTitle.textContent = state.lang === "vi" ? "Ứng dụng xác thực (TOTP)" : "Authenticator (TOTP)";
-    const secTotpSetup = document.getElementById("security-totp-setup-btn");
-    if (secTotpSetup) secTotpSetup.textContent = state.lang === "vi" ? "Thiết lập" : "Set up";
-    const secTotpDisable = document.getElementById("security-totp-disable-btn");
-    if (secTotpDisable) secTotpDisable.textContent = state.lang === "vi" ? "Tắt" : "Disable";
-    const secTotpCopy = document.getElementById("security-totp-copy-btn");
-    if (secTotpCopy) secTotpCopy.textContent = state.lang === "vi" ? "Sao chép" : "Copy";
-    const secTotpCode = document.getElementById("security-totp-code-input");
-    if (secTotpCode) secTotpCode.placeholder = state.lang === "vi" ? "Mã 6 số" : "6-digit code";
-    const secTotpVerify = document.getElementById("security-totp-verify-btn");
-    if (secTotpVerify) secTotpVerify.textContent = state.lang === "vi" ? "Xác nhận" : "Verify";
     updateHeaderTunnelUI();
     document.title = t("pageTitle");
   }
@@ -3145,12 +3123,6 @@
     state.openMenuProfileId = null;
     applyStaticI18n();
     tunnelFormError?.classList.add("hidden");
-    setSecurityError("");
-    if (securityPwInput) securityPwInput.value = "";
-    if (securityTotpCodeInput) securityTotpCodeInput.value = "";
-    pendingTotpSecret = "";
-    securityTotpSetupBox?.classList.add("hidden");
-    securityTotpActions?.classList.remove("hidden");
 
     listView.classList.add("hidden");
     detailView.classList.add("hidden");
@@ -3170,10 +3142,6 @@
       };
       if (tunnelServiceInput) tunnelServiceInput.value = d.service || "";
       updateHeaderTunnelUI();
-    }).catch(() => {});
-
-    apiJSON("/api/auth/settings").then((d) => {
-      renderSecuritySettings(d);
     }).catch(() => {});
 
     apiJSON("/api/app-update").then((info) => {
@@ -3507,209 +3475,6 @@
     await fetch(apiURL("/api/auth/logout"), { method: "POST" }).catch(() => {});
     headerLogoutBtn.classList.add("hidden");
     showAuthModal();
-  });
-
-  const securityModal = document.getElementById("security-modal");
-  const securityModalClose = document.getElementById("security-modal-close");
-  const securityPwStatus = document.getElementById("security-pw-status");
-  const securityPwInput = document.getElementById("security-pw-input");
-  const securityPwSaveBtn = document.getElementById("security-pw-save-btn");
-  const securityPwRemoveBtn = document.getElementById("security-pw-remove-btn");
-  const securityTotpStatus = document.getElementById("security-totp-status");
-  const securityTotpActions = document.getElementById("security-totp-actions");
-  const securityTotpSetupBtn = document.getElementById("security-totp-setup-btn");
-  const securityTotpDisableBtn = document.getElementById("security-totp-disable-btn");
-  const securityTotpSetupBox = document.getElementById("security-totp-setup-box");
-  const securityTotpQr = document.getElementById("security-totp-qr");
-  const securityTotpSecret = document.getElementById("security-totp-secret");
-  const securityTotpCopyBtn = document.getElementById("security-totp-copy-btn");
-  const securityTotpCodeInput = document.getElementById("security-totp-code-input");
-  const securityTotpVerifyBtn = document.getElementById("security-totp-verify-btn");
-  const securityFormError = document.getElementById("security-form-error");
-  let pendingTotpSecret = "";
-
-  function setSecurityError(msg = "") {
-    if (!securityFormError) return;
-    if (msg) {
-      securityFormError.textContent = msg;
-      securityFormError.classList.remove("hidden");
-    } else {
-      securityFormError.textContent = "";
-      securityFormError.classList.add("hidden");
-    }
-  }
-
-  function renderSecuritySettings(data) {
-    const pwOn = Boolean(data.passwordEnabled);
-    const totpOn = Boolean(data.totpEnabled);
-    authConfig.passwordEnabled = pwOn;
-    authConfig.totpEnabled = totpOn;
-    if (securityPwStatus) {
-      securityPwStatus.textContent = pwOn
-        ? state.lang === "vi" ? "Đang bật" : "Enabled"
-        : state.lang === "vi" ? "Tắt" : "Off";
-      securityPwStatus.classList.toggle("on", pwOn);
-    }
-    if (securityTotpStatus) {
-      securityTotpStatus.textContent = totpOn
-        ? state.lang === "vi" ? "Đang bật" : "Enabled"
-        : state.lang === "vi" ? "Tắt" : "Off";
-      securityTotpStatus.classList.toggle("on", totpOn);
-    }
-    securityPwRemoveBtn?.classList.toggle("hidden", !pwOn);
-    securityTotpDisableBtn?.classList.toggle("hidden", !totpOn);
-  }
-
-  async function openSecurityModal() {
-    setSecurityError("");
-    pendingTotpSecret = "";
-    securityTotpActions?.classList.remove("hidden");
-    securityTotpSetupBox?.classList.add("hidden");
-    if (securityPwInput) securityPwInput.value = "";
-    if (securityTotpCodeInput) securityTotpCodeInput.value = "";
-    securityModal?.classList.remove("hidden");
-    syncModalScrollLock();
-    try {
-      const data = await apiJSON("/api/auth/settings");
-      renderSecuritySettings(data);
-    } catch (err) {
-      setSecurityError(err.message);
-    }
-  }
-
-  document.getElementById("header-security-btn")?.addEventListener("click", () => {
-    closeHeaderMoreMenu();
-    openSecurityModal();
-  });
-  securityModalClose?.addEventListener("click", () => {
-    securityModal?.classList.add("hidden");
-    syncModalScrollLock();
-  });
-  securityModal?.addEventListener("click", (e) => {
-    if (e.target === securityModal) {
-      securityModal.classList.add("hidden");
-      syncModalScrollLock();
-    }
-  });
-
-  securityPwSaveBtn?.addEventListener("click", async () => {
-    setSecurityError("");
-    const pw = String(securityPwInput?.value || "");
-    if (pw.length < 4) {
-      setSecurityError(state.lang === "vi" ? "Mật khẩu phải có ít nhất 4 ký tự." : "Password must be at least 4 characters.");
-      return;
-    }
-    const restore = setButtonPending(securityPwSaveBtn, state.lang === "vi" ? "Đang lưu…" : "Saving…");
-    if (securityPwInput) securityPwInput.disabled = true;
-    if (securityPwRemoveBtn) securityPwRemoveBtn.disabled = true;
-    try {
-      const data = await apiJSON("/api/auth/settings", {
-        method: "PUT",
-        body: JSON.stringify({ password: pw }),
-      });
-      if (securityPwInput) securityPwInput.value = "";
-      renderSecuritySettings(data);
-      showToast(state.lang === "vi" ? "Đã bật mật khẩu từ xa" : "Remote password saved");
-    } catch (err) {
-      setSecurityError(err.message);
-    } finally {
-      restore();
-      if (securityPwInput) securityPwInput.disabled = false;
-      if (securityPwRemoveBtn) securityPwRemoveBtn.disabled = false;
-    }
-  });
-
-  securityPwRemoveBtn?.addEventListener("click", async () => {
-    setSecurityError("");
-    const restore = setButtonPending(securityPwRemoveBtn, state.lang === "vi" ? "Đang tắt…" : "Disabling…");
-    if (securityPwSaveBtn) securityPwSaveBtn.disabled = true;
-    try {
-      const data = await apiJSON("/api/auth/settings", {
-        method: "PUT",
-        body: JSON.stringify({ clearPassword: true }),
-      });
-      renderSecuritySettings(data);
-      showToast(state.lang === "vi" ? "Đã tắt mật khẩu từ xa" : "Remote password disabled");
-    } catch (err) {
-      setSecurityError(err.message);
-    } finally {
-      restore();
-      if (securityPwSaveBtn) securityPwSaveBtn.disabled = false;
-    }
-  });
-
-  securityTotpSetupBtn?.addEventListener("click", async () => {
-    setSecurityError("");
-    const restore = setButtonPending(securityTotpSetupBtn, state.lang === "vi" ? "Đang tạo…" : "Setting up…");
-    try {
-      const data = await apiJSON("/api/auth/totp/setup", { method: "POST" });
-      pendingTotpSecret = data.secret || "";
-      if (securityTotpQr) {
-        securityTotpQr.src = data.qrDataUrl || "";
-      }
-      if (securityTotpSecret) securityTotpSecret.textContent = pendingTotpSecret;
-      securityTotpActions?.classList.add("hidden");
-      securityTotpSetupBox?.classList.remove("hidden");
-      securityTotpCodeInput?.focus();
-    } catch (err) {
-      setSecurityError(err.message);
-    } finally {
-      restore();
-    }
-  });
-
-  securityTotpCopyBtn?.addEventListener("click", async () => {
-    if (!pendingTotpSecret) return;
-    await navigator.clipboard?.writeText(pendingTotpSecret).catch(() => {});
-    showToast(state.lang === "vi" ? "Đã sao chép secret key" : "Secret key copied");
-  });
-
-  securityTotpVerifyBtn?.addEventListener("click", async () => {
-    setSecurityError("");
-    const code = String(securityTotpCodeInput?.value || "").trim();
-    if (!pendingTotpSecret || code.length !== 6) {
-      setSecurityError(state.lang === "vi" ? "Nhập đủ 6 số từ ứng dụng Authenticator." : "Enter the 6-digit code from your Authenticator app.");
-      return;
-    }
-    const restore = setButtonPending(securityTotpVerifyBtn, state.lang === "vi" ? "Đang xác nhận…" : "Verifying…");
-    if (securityTotpCodeInput) securityTotpCodeInput.disabled = true;
-    try {
-      const data = await apiJSON("/api/auth/settings", {
-        method: "PUT",
-        body: JSON.stringify({ totpSecret: pendingTotpSecret, totpCode: code }),
-      });
-      pendingTotpSecret = "";
-      if (securityTotpQr) securityTotpQr.removeAttribute("src");
-      if (securityTotpCodeInput) securityTotpCodeInput.value = "";
-      securityTotpSetupBox?.classList.add("hidden");
-      securityTotpActions?.classList.remove("hidden");
-      renderSecuritySettings(data);
-      showToast(state.lang === "vi" ? "Đã bật Authenticator (TOTP)" : "Authenticator (TOTP) enabled");
-    } catch (err) {
-      setSecurityError(err.message);
-    } finally {
-      restore();
-      if (securityTotpCodeInput) securityTotpCodeInput.disabled = false;
-    }
-  });
-
-  securityTotpDisableBtn?.addEventListener("click", async () => {
-    setSecurityError("");
-    const restore = setButtonPending(securityTotpDisableBtn, state.lang === "vi" ? "Đang tắt…" : "Disabling…");
-    if (securityTotpSetupBtn) securityTotpSetupBtn.disabled = true;
-    try {
-      const data = await apiJSON("/api/auth/settings", {
-        method: "PUT",
-        body: JSON.stringify({ clearTotp: true }),
-      });
-      renderSecuritySettings(data);
-      showToast(state.lang === "vi" ? "Đã tắt Authenticator" : "Authenticator disabled");
-    } catch (err) {
-      setSecurityError(err.message);
-    } finally {
-      restore();
-      if (securityTotpSetupBtn) securityTotpSetupBtn.disabled = false;
-    }
   });
 
   // Re-render Accounts table <-> mobile cards when resizing across the 1024px tablet/desktop breakpoint.
