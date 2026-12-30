@@ -65,9 +65,9 @@ h3 {
 }
 
 .shell {
-  max-width: 680px;
+  max-width: 960px;
   margin: 0 auto;
-  padding: max(20px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  padding: max(20px, env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
 }
 
 body.embed {
@@ -3182,13 +3182,6 @@ body.embed .shell {
   gap: 18px;
 }
 
-@media (min-width: 1024px) {
-  #settings-view {
-    max-width: 680px;
-    margin: 0 auto;
-  }
-}
-
 .settings-section {
   display: flex;
   flex-direction: column;
@@ -3392,27 +3385,11 @@ body.embed .shell {
   }
 }
 
-/* Tablet refinement (640px - 1023px): keep mobile app chrome, center readable column & show active account */
+/* Tablet refinement (640px - 1023px): keep full unified width & show active account column */
 @media (min-width: 640px) and (max-width: 1023px) {
-  #runtime-card.card,
-  #detail-view > .detail-tab-panel,
-  #settings-view > .settings-page-body {
-    max-width: 720px;
-    margin-left: auto;
-    margin-right: auto;
-  }
-
-  #detail-view > .detail-tabs {
-    max-width: 720px;
-    margin-left: auto;
-    margin-right: auto;
-    padding-left: 0;
-    padding-right: 0;
-  }
-
   .runtime-row:not(.footer-row):not(.scanning-row),
   .runtime-row.no-toggle:not(.footer-row):not(.scanning-row) {
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 190px) auto 16px;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 210px) auto 16px;
     gap: 12px;
   }
 
