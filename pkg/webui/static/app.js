@@ -628,7 +628,7 @@
       </div>`);
     }
 
-    rows.push(`<div class="runtime-row footer-row" role="listitem">
+    rows.push(`<div id="open-acp-row" class="runtime-row footer-row" role="button" tabindex="0" aria-label="${esc(t("addRuntime"))}">
       <div class="row-left">
         <div class="brand-icon">${brandIcon("acp-plugin")}</div>
         <div class="row-info">
@@ -639,7 +639,11 @@
         </div>
       </div>
       <div class="row-controls">
-        <button id="open-acp-btn" class="btn btn-secondary" type="button">${esc(t("addRuntime"))}</button>
+        <button id="open-acp-btn" class="btn btn-secondary btn-sm btn-icon-add" type="button" title="${esc(t("addRuntime"))}" aria-label="${esc(t("addRuntime"))}">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
       </div>
     </div>`);
 
@@ -669,7 +673,18 @@
       });
     });
 
-    document.getElementById("open-acp-btn")?.addEventListener("click", openAcpModal);
+    const acpRow = document.getElementById("open-acp-row");
+    acpRow?.addEventListener("click", openAcpModal);
+    acpRow?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openAcpModal();
+      }
+    });
+    document.getElementById("open-acp-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openAcpModal();
+    });
   }
 
   function findRuntime(id) {
