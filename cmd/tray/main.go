@@ -69,8 +69,9 @@ func main() {
 
 	addr := flag.String("addr", "127.0.0.1:4317", "HTTP listen address")
 	dataDir := flag.String("data", defaultData, "Data directory for runtime settings, profiles, and session state")
-	token := flag.String("token", os.Getenv("AGENT_RUNTIME_TOKEN"), "Optional bearer/query auth token (auto-generated when tunnel starts)")
-	startTunnel := flag.Bool("tunnel", false, "Start a Cloudflare Quick Tunnel on launch")
+	token := flag.String("token", os.Getenv("AGENT_RUNTIME_TOKEN"), "Optional bearer/query auth token for remote requests")
+	startTailscale := flag.Bool("tailscale", false, "Enable Tailscale Serve on launch")
+	tailscaleService := flag.String("tailscale-service", os.Getenv("TAILSCALE_SERVE_SERVICE"), "Optional Tailscale Service name (e.g. svc:ar)")
 	windowMode := flag.Bool("window", false, "Internal: launch native WebView window for --url")
 	windowURL := flag.String("url", "", "Internal: URL to display in native WebView window")
 	windowDock := flag.Bool("dock", false, "Internal: show native window in macOS Dock")
@@ -111,9 +112,6 @@ func main() {
 	}
 
 	authToken := strings.TrimSpace(*token)
-	if authToken == "" {
-		authToken = randomToken(16)
-	}
 
 	svc := core.New(core.HostConfig{
 		AppID:         "agent-runtime-tray",
@@ -126,8 +124,9 @@ func main() {
 		log.Fatalf("init service: %v", err)
 	}
 
+	actualURL := "http://" + ln.Addr().String()
 	httpServer := &http.Server{
-		Handler:           ui.Handler(svc, ui.Options{AuthToken: authToken}),
+		Handler:           ui.Handler(svc, ui.Options{AuthToken: authToken, LocalAddr: actualURL}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -137,8 +136,10 @@ func main() {
 		}
 	}()
 
-	actualURL := "http://" + ln.Addr().String()
-	localURL := actualURL + "/?token=" + authToken
+	localURL := actualURL
+	if authToken != "" {
+		localURL = actualURL + "/?token=" + authToken
+	}
 	_ = os.WriteFile(urlFile, []byte(localURL), 0o600)
 
 	var (
@@ -248,6 +249,11 @@ func main() {
 		}
 
 		systray.AddSeparator()
+		mTailscale := systray.AddMenuItemCheckbox("Tailscale Serve", "Expose Web UI on your Tailnet", false)
+		mCopyTailscaleURL := systray.AddMenuItem("Copy Tailscale URL", "")
+		mCopyTailscaleURL.Hide()
+
+		systray.AddSeparator()
 		mOpenWindow := systray.AddMenuItem("Open App", "")
 		mQuit := systray.AddMenuItem("Quit", "")
 
@@ -256,7 +262,44 @@ func main() {
 			activeRuntimes  []trayRuntime
 			prefs           = loadTrayPrefs(prefsFile, legacyPrefsFile)
 			toggleRuntimeID = make([]string, maxTrayAgentSlots)
+			tsRunning       bool
+			tsURL           string
+			tsService       string
 		)
+
+		syncTailscaleMenu := func() {
+			st, err := tunnel.Status(rootCtx, actualURL)
+			if err != nil && !st.Installed {
+				trayMu.Lock()
+				tsRunning = false
+				tsURL = ""
+				tsService = ""
+				trayMu.Unlock()
+				mTailscale.Uncheck()
+				mTailscale.SetTitle("Tailscale (Not Installed)")
+				mCopyTailscaleURL.Hide()
+				return
+			}
+			trayMu.Lock()
+			tsRunning = st.Running
+			tsURL = st.URL
+			tsService = st.Service
+			trayMu.Unlock()
+			if st.Running {
+				mTailscale.Check()
+				label := strings.TrimPrefix(st.URL, "https://")
+				if label != "" {
+					mTailscale.SetTitle("Tailscale: " + label)
+				} else {
+					mTailscale.SetTitle("Tailscale: On")
+				}
+				mCopyTailscaleURL.Show()
+			} else {
+				mTailscale.Uncheck()
+				mTailscale.SetTitle("Tailscale Serve")
+				mCopyTailscaleURL.Hide()
+			}
+		}
 
 		renderTrayAgents := func() {
 			trayMu.Lock()
@@ -367,15 +410,16 @@ func main() {
 			}
 			tunMu.Unlock()
 
-			tun, err := tunnel.Start(rootCtx, actualURL)
+			tun, err := tunnel.Start(rootCtx, actualURL, *tailscaleService)
 			if err != nil {
-				log.Printf("tunnel start error: %v", err)
+				log.Printf("tailscale serve start error: %v", err)
 				return
 			}
 
 			tunMu.Lock()
 			activeTun = tun
 			tunMu.Unlock()
+			syncTailscaleMenu()
 		}
 
 		stopTun := func() {
@@ -386,15 +430,21 @@ func main() {
 			if tun != nil {
 				tun.Stop()
 			}
+			trayMu.Lock()
+			svcName := tsService
+			trayMu.Unlock()
+			_ = tunnel.Stop(rootCtx, actualURL, svcName)
+			syncTailscaleMenu()
 		}
 
-		if *startTunnel {
+		if *startTailscale || strings.TrimSpace(*tailscaleService) != "" {
 			go startTun()
 		}
 		openNativeWindowAt("")
 
 		go func() {
 			refreshTrayAgents()
+			syncTailscaleMenu()
 			ticker := time.NewTicker(60 * time.Second)
 			defer ticker.Stop()
 			for {
@@ -403,6 +453,7 @@ func main() {
 					return
 				case <-ticker.C:
 					refreshTrayAgents()
+					syncTailscaleMenu()
 				}
 			}
 		}()
@@ -479,11 +530,28 @@ func main() {
 						}
 						openNativeWindowAt(rtID)
 					}
+				case <-mTailscale.ClickedCh:
+					trayMu.Lock()
+					runningNow := tsRunning
+					trayMu.Unlock()
+					if runningNow {
+						go stopTun()
+					} else {
+						go startTun()
+					}
+				case <-mCopyTailscaleURL.ClickedCh:
+					trayMu.Lock()
+					u := tsURL
+					trayMu.Unlock()
+					if u != "" && runtime.GOOS == "darwin" {
+						cmd := exec.Command("pbcopy")
+						cmd.Stdin = strings.NewReader(u)
+						_ = cmd.Run()
+					}
 				case <-mOpenWindow.ClickedCh:
 					openNativeWindowAt("")
 				case <-mQuit.ClickedCh:
 					closeNativeWindow()
-					stopTun()
 					systray.Quit()
 					return
 				}
@@ -496,13 +564,6 @@ func main() {
 		closeNativeWindow()
 		_ = os.Remove(winPIDFile)
 		_ = os.Remove(urlFile)
-		tunMu.Lock()
-		tun := activeTun
-		activeTun = nil
-		tunMu.Unlock()
-		if tun != nil {
-			tun.Stop()
-		}
 		rootCancel()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

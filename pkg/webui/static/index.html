@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-title" content="Agent Runtime" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Agent Runtime</title>
-    <link rel="stylesheet" href="./styles.css?v=20261230-mobile11" />
+    <link rel="stylesheet" href="./styles.css?v=20261230-mobile12" />
   </head>
   <body>
     <main class="shell">
@@ -43,9 +43,9 @@
                 </svg>
               </button>
               <div id="header-more-menu" class="account-menu header-more-menu hidden" role="menu">
-                <button id="header-tunnel-btn" class="account-menu-item" type="button" role="menuitem">Start Remote Tunnel</button>
-                <button id="header-tunnel-copy-btn" class="account-menu-item hidden" type="button" role="menuitem">Copy Remote URL</button>
-                <button id="header-tunnel-token-btn" class="account-menu-item" type="button" role="menuitem">Tunnel Token…</button>
+                <button id="header-tunnel-btn" class="account-menu-item" type="button" role="menuitem">Enable Tailscale</button>
+                <button id="header-tunnel-copy-btn" class="account-menu-item hidden" type="button" role="menuitem">Copy Tailscale URL</button>
+                <button id="header-tunnel-token-btn" class="account-menu-item" type="button" role="menuitem">Tailscale Settings…</button>
                 <button id="header-security-btn" class="account-menu-item" type="button" role="menuitem">Remote Security…</button>
                 <div class="account-menu-sep" role="separator"></div>
                 <div class="header-menu-lang-row">
@@ -121,11 +121,11 @@
       </div>
     </div>
 
-    <!-- Tunnel Token Modal -->
+    <!-- Tailscale Serve Modal -->
     <div id="tunnel-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tunnel-modal-title">
       <div class="modal-card">
         <div class="modal-header">
-          <h2 id="tunnel-modal-title">Remote Tunnel Settings</h2>
+          <h2 id="tunnel-modal-title">Tailscale Serve Settings</h2>
           <button id="tunnel-modal-close" class="icon-btn" type="button" aria-label="Close">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <path d="M18 6 6 18M6 6l12 12" />
@@ -134,14 +134,10 @@
         </div>
         <form id="tunnel-form" class="modal-form">
           <label class="field">
-            <span id="tunnel-token-label">Cloudflare Tunnel Token</span>
-            <input id="tunnel-token-input" name="tunnelToken" type="text" class="mono tunnel-token-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Leave blank for Quick Tunnel" />
+            <span id="tunnel-service-label">Tailscale Service (optional)</span>
+            <input id="tunnel-service-input" name="service" type="text" class="mono" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="e.g. svc:ar (blank = device hostname)" />
+            <small id="tunnel-service-hint">Leave blank to serve on this device's Tailscale hostname, or enter a Tailscale Service name like <code>svc:ar</code>.</small>
           </label>
-          <label class="field">
-            <span id="tunnel-url-label">Public URL (optional)</span>
-            <input id="tunnel-url-input" name="publicUrl" type="url" autocomplete="off" placeholder="https://agents.example.com" />
-          </label>
-          <div id="tunnel-history-wrap" class="hidden"></div>
           <div id="tunnel-form-error" class="form-error hidden"></div>
           <div class="modal-actions">
             <button type="button" id="tunnel-cancel-btn" class="btn btn-secondary">Cancel</button>
@@ -177,7 +173,7 @@
           </div>
           <div class="about-credits">
             <div class="about-key" id="about-credits-label">Credits</div>
-            <p class="about-credits-text" id="about-credits-text">Built for managing local AI coding runtimes (Antigravity, Claude Code, Codex, OpenCode, ACP v1), multi-account vaults, quota auto-switching, and Cloudflare Tunnel remote access.</p>
+            <p class="about-credits-text" id="about-credits-text">Built for managing local AI coding runtimes (Antigravity, Claude Code, Codex, OpenCode, ACP v1), multi-account vaults, quota auto-switching, and Tailscale Serve remote access.</p>
           </div>
         </div>
         <div class="modal-actions">
@@ -285,6 +281,6 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261230-mobile11" defer></script>
+    <script src="./app.js?v=20261230-mobile12" defer></script>
   </body>
 </html>

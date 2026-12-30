@@ -227,24 +227,28 @@
     document.title = t("pageTitle");
   }
 
-  let headerTunnelState = { running: false, url: "", busy: false };
+  let headerTunnelState = { running: false, url: "", service: "", busy: false };
 
   function updateHeaderTunnelUI() {
     const tunBtn = document.getElementById("header-tunnel-btn");
     const copyBtn = document.getElementById("header-tunnel-copy-btn");
+    const cfgBtn = document.getElementById("header-tunnel-token-btn");
     if (tunBtn) {
       tunBtn.disabled = headerTunnelState.busy;
       if (headerTunnelState.busy) {
-        tunBtn.textContent = state.lang === "vi" ? "Đang xử lý Tunnel…" : "Updating Tunnel…";
+        tunBtn.textContent = state.lang === "vi" ? "Đang cập nhật Tailscale…" : "Updating Tailscale…";
       } else if (headerTunnelState.running) {
-        tunBtn.textContent = state.lang === "vi" ? "Tắt Remote Tunnel" : "Stop Remote Tunnel";
+        tunBtn.textContent = state.lang === "vi" ? "Tắt Tailscale" : "Disable Tailscale";
       } else {
-        tunBtn.textContent = state.lang === "vi" ? "Bật Remote Tunnel" : "Start Remote Tunnel";
+        tunBtn.textContent = state.lang === "vi" ? "Bật Tailscale" : "Enable Tailscale";
       }
     }
     if (copyBtn) {
-      copyBtn.textContent = state.lang === "vi" ? "Copy link từ xa" : "Copy Remote URL";
+      copyBtn.textContent = state.lang === "vi" ? "Copy link Tailscale" : "Copy Tailscale URL";
       copyBtn.classList.toggle("hidden", !headerTunnelState.running || !headerTunnelState.url);
+    }
+    if (cfgBtn) {
+      cfgBtn.textContent = state.lang === "vi" ? "Cấu hình Tailscale…" : "Tailscale Settings…";
     }
   }
 
@@ -3091,7 +3095,7 @@
     headerMoreBtn.setAttribute("aria-expanded", isHidden ? "false" : "true");
     if (!isHidden) {
       apiJSON("/api/tunnel").then((d) => {
-        headerTunnelState = { running: Boolean(d.running), url: d.url || "", busy: false };
+        headerTunnelState = { running: Boolean(d.running), url: d.url || "", service: d.service || "", busy: false };
         updateHeaderTunnelUI();
       }).catch(() => {});
     }
@@ -3106,17 +3110,17 @@
         method: "POST",
         body: JSON.stringify({ enabled: nextEnabled }),
       });
-      headerTunnelState = { running: Boolean(d.running), url: d.url || "", busy: false };
+      headerTunnelState = { running: Boolean(d.running), url: d.url || "", service: d.service || "", busy: false };
       updateHeaderTunnelUI();
       if (headerTunnelState.running && headerTunnelState.url) {
         try {
           await navigator.clipboard.writeText(headerTunnelState.url);
-          showToast(state.lang === "vi" ? "Đã bật Remote Tunnel & copy link" : "Remote Tunnel started & URL copied");
+          showToast(state.lang === "vi" ? "Đã bật Tailscale & copy link" : "Tailscale enabled & URL copied");
         } catch {
-          showToast(state.lang === "vi" ? "Đã bật Remote Tunnel" : "Remote Tunnel started");
+          showToast(state.lang === "vi" ? "Đã bật Tailscale" : "Tailscale enabled");
         }
       } else {
-        showToast(state.lang === "vi" ? "Đã tắt Remote Tunnel" : "Remote Tunnel stopped");
+        showToast(state.lang === "vi" ? "Đã tắt Tailscale" : "Tailscale disabled");
       }
     } catch (err) {
       headerTunnelState.busy = false;
@@ -3129,7 +3133,7 @@
     if (!headerTunnelState.url) return;
     try {
       await navigator.clipboard.writeText(headerTunnelState.url);
-      showToast(state.lang === "vi" ? "Đã copy link Remote Tunnel" : "Copied Remote Tunnel URL");
+      showToast(state.lang === "vi" ? "Đã copy link Tailscale" : "Copied Tailscale URL");
     } catch {
       showToast("Unable to copy URL");
     }
@@ -3138,109 +3142,34 @@
 
   const tunnelModal = document.getElementById("tunnel-modal");
   const tunnelForm = document.getElementById("tunnel-form");
-  const tunnelTokenInput = document.getElementById("tunnel-token-input");
-  const tunnelUrlInput = document.getElementById("tunnel-url-input");
+  const tunnelServiceInput = document.getElementById("tunnel-service-input");
   const tunnelFormError = document.getElementById("tunnel-form-error");
-
-  const tunnelHistoryWrap = document.getElementById("tunnel-history-wrap");
-
-  function renderTunnelHistory(history) {
-    if (!tunnelHistoryWrap) return;
-    if (!Array.isArray(history) || history.length === 0) {
-      tunnelHistoryWrap.innerHTML = "";
-      tunnelHistoryWrap.classList.add("hidden");
-      return;
-    }
-    const isVi = state.lang === "vi";
-    tunnelHistoryWrap.classList.remove("hidden");
-    tunnelHistoryWrap.innerHTML = `<div class="tunnel-history-title">${esc(isVi ? "Token đã dùng" : "Saved tokens")}</div>
-      <div class="tunnel-history-list">
-        ${history
-          .map(
-            (h) => `<div class="tunnel-history-item">
-              <div class="tunnel-history-info">
-                <span class="mono">${esc(h.label || h.tokenPreview)}</span>
-                ${h.active ? `<span class="pill pill-success">${esc(t("active"))}</span>` : ""}
-              </div>
-              <div class="tunnel-history-actions">
-                ${!h.active ? `<button type="button" class="btn btn-secondary btn-sm" data-use-tunnel-id="${esc(h.id)}">${esc(t("use"))}</button>` : ""}
-                <button type="button" class="btn btn-secondary btn-sm" data-del-tunnel-id="${esc(h.id)}" aria-label="${esc(t("delete"))}">×</button>
-              </div>
-            </div>`
-          )
-          .join("")}
-      </div>`;
-
-    tunnelHistoryWrap.querySelectorAll("button[data-use-tunnel-id]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const restore = setButtonPending(btn, isVi ? "Đang chọn…" : "Selecting…");
-        tunnelFormError?.classList.add("hidden");
-        try {
-          const d = await apiJSON("/api/tunnel", {
-            method: "POST",
-            body: JSON.stringify({ tunnelId: btn.dataset.useTunnelId }),
-          });
-          if (tunnelUrlInput) tunnelUrlInput.value = d.publicUrl || "";
-          renderTunnelHistory(d.history || []);
-          showToast(isVi ? "Đã chọn lại Tunnel Token" : "Selected saved Tunnel Token");
-        } catch (err) {
-          restore();
-          if (tunnelFormError) {
-            tunnelFormError.textContent = err.message;
-            tunnelFormError.classList.remove("hidden");
-          } else {
-            showToast(err.message);
-          }
-        }
-      });
-    });
-
-    tunnelHistoryWrap.querySelectorAll("button[data-del-tunnel-id]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const restore = setButtonPending(btn, "…");
-        tunnelFormError?.classList.add("hidden");
-        try {
-          const d = await apiJSON("/api/tunnel", {
-            method: "POST",
-            body: JSON.stringify({ deleteTunnelId: btn.dataset.delTunnelId }),
-          });
-          renderTunnelHistory(d.history || []);
-        } catch (err) {
-          restore();
-          if (tunnelFormError) {
-            tunnelFormError.textContent = err.message;
-            tunnelFormError.classList.remove("hidden");
-          } else {
-            showToast(err.message);
-          }
-        }
-      });
-    });
-  }
 
   function openTunnelModal() {
     if (!tunnelModal) return;
     const isVi = state.lang === "vi";
     const titleEl = document.getElementById("tunnel-modal-title");
-    const tokLbl = document.getElementById("tunnel-token-label");
-    const urlLbl = document.getElementById("tunnel-url-label");
+    const svcLbl = document.getElementById("tunnel-service-label");
+    const svcHint = document.getElementById("tunnel-service-hint");
     const cancelBtn = document.getElementById("tunnel-cancel-btn");
     const saveBtn = document.getElementById("tunnel-save-btn");
-    if (titleEl) titleEl.textContent = isVi ? "Cấu hình Remote Tunnel" : "Remote Tunnel Settings";
-    if (tokLbl) tokLbl.textContent = isVi ? "Cloudflare Tunnel Token" : "Cloudflare Tunnel Token";
-    if (urlLbl) urlLbl.textContent = isVi ? "Domain cố định (tuỳ chọn)" : "Public URL (optional)";
-    if (tunnelTokenInput) tunnelTokenInput.placeholder = isVi ? "Để trống để dùng Quick Tunnel" : "Leave blank for Quick Tunnel";
+    if (titleEl) titleEl.textContent = isVi ? "Cấu hình Tailscale Serve" : "Tailscale Serve Settings";
+    if (svcLbl) svcLbl.textContent = isVi ? "Tailscale Service (tuỳ chọn)" : "Tailscale Service (optional)";
+    if (svcHint) {
+      svcHint.innerHTML = isVi
+        ? "Để trống để dùng tên miền Tailscale mặc định của máy, hoặc nhập tên service như <code>svc:ar</code>."
+        : "Leave blank to serve on this device's Tailscale hostname, or enter a Tailscale Service name like <code>svc:ar</code>.";
+    }
+    if (tunnelServiceInput) tunnelServiceInput.placeholder = isVi ? "vd: svc:ar (để trống = tên máy)" : "e.g. svc:ar (blank = device hostname)";
     if (cancelBtn) cancelBtn.textContent = t("cancel");
     if (saveBtn) saveBtn.textContent = t("save");
     tunnelFormError?.classList.add("hidden");
     apiJSON("/api/tunnel").then((d) => {
-      if (tunnelUrlInput) tunnelUrlInput.value = d.publicUrl || "";
-      if (tunnelTokenInput) tunnelTokenInput.value = "";
-      renderTunnelHistory(d.history || []);
+      if (tunnelServiceInput) tunnelServiceInput.value = d.service || "";
     }).catch(() => {});
     tunnelModal.classList.remove("hidden");
     syncModalScrollLock();
-    tunnelTokenInput?.focus();
+    tunnelServiceInput?.focus();
   }
 
   function closeTunnelModal() {
@@ -3259,20 +3188,21 @@
     tunnelFormError?.classList.add("hidden");
     const saveBtn = document.getElementById("tunnel-save-btn");
     const cancelBtn = document.getElementById("tunnel-cancel-btn");
-    const tok = (tunnelTokenInput?.value || "").trim();
-    const pubUrl = (tunnelUrlInput?.value || "").trim();
+    const svc = (tunnelServiceInput?.value || "").trim();
     const restore = setButtonPending(saveBtn, state.lang === "vi" ? "Đang lưu…" : "Saving…");
     if (cancelBtn) cancelBtn.disabled = true;
     try {
-      await apiJSON("/api/tunnel", {
+      const d = await apiJSON("/api/tunnel", {
         method: "POST",
-        body: JSON.stringify({ tunnelToken: tok, publicUrl: pubUrl }),
+        body: JSON.stringify({ service: svc }),
       });
+      headerTunnelState = { running: Boolean(d.running), url: d.url || "", service: d.service || "", busy: false };
+      updateHeaderTunnelUI();
       closeTunnelModal();
       showToast(
-        tok
-          ? (state.lang === "vi" ? "Đã lưu Tunnel Token cố định" : "Saved fixed Tunnel Token")
-          : (state.lang === "vi" ? "Đã chuyển về Quick Tunnel" : "Switched to Quick Tunnel")
+        d.service
+          ? (state.lang === "vi" ? `Đã lưu Tailscale Service: ${d.service}` : `Saved Tailscale Service: ${d.service}`)
+          : (state.lang === "vi" ? "Đã chuyển sang tên miền Tailscale mặc định của máy" : "Switched to device Tailscale hostname")
       );
     } catch (err) {
       if (tunnelFormError) {
@@ -3314,8 +3244,8 @@
     if (credLbl) credLbl.textContent = "Credits";
     if (credText) {
       credText.textContent = isVi
-        ? "Công cụ quản lý các CLI AI agent trên máy (Antigravity, Claude Code, Codex, OpenCode, ACP v1), chuyển đổi đa tài khoản theo hạn mức và truy cập từ xa qua Cloudflare Tunnel."
-        : "Built for managing local AI coding runtimes (Antigravity, Claude Code, Codex, OpenCode, ACP v1), multi-account vaults, quota auto-switching, and Cloudflare Tunnel remote access.";
+        ? "Công cụ quản lý các CLI AI agent trên máy (Antigravity, Claude Code, Codex, OpenCode, ACP v1), chuyển đổi đa tài khoản theo hạn mức và truy cập từ xa qua Tailscale Serve."
+        : "Built for managing local AI coding runtimes (Antigravity, Claude Code, Codex, OpenCode, ACP v1), multi-account vaults, quota auto-switching, and Tailscale Serve remote access.";
     }
     if (closeBtn) closeBtn.textContent = isVi ? "Đóng" : "Close";
     apiJSON("/api/app-update").then((info) => {

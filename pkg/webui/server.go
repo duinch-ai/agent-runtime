@@ -48,21 +48,11 @@ type RuntimeModelPref struct {
 	ReasoningLevel string `json:"reasoningLevel,omitempty"`
 }
 
-type TunnelTokenEntry struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	Token     string `json:"token"`
-	PublicURL string `json:"publicUrl,omitempty"`
-	LastUsed  string `json:"lastUsed"`
-}
-
 type uiPrefs struct {
-	DefaultRuntime  types.AgentRuntimeID                    `json:"defaultRuntime,omitempty"`
-	Selection       *ModelSelection                         `json:"selection,omitempty"`
-	RuntimeModels   map[types.AgentRuntimeID]RuntimeModelPref `json:"runtimeModels,omitempty"`
-	TunnelToken     string                                  `json:"tunnelToken,omitempty"`
-	TunnelPublicURL string                                  `json:"tunnelPublicUrl,omitempty"`
-	TunnelHistory   []TunnelTokenEntry                      `json:"tunnelHistory,omitempty"`
+	DefaultRuntime     types.AgentRuntimeID                    `json:"defaultRuntime,omitempty"`
+	Selection          *ModelSelection                         `json:"selection,omitempty"`
+	RuntimeModels      map[types.AgentRuntimeID]RuntimeModelPref `json:"runtimeModels,omitempty"`
+	TailscaleService   string                                  `json:"tailscaleService,omitempty"`
 	AccessTeam         string                                  `json:"accessTeam,omitempty"`
 	AccessEmails       []string                                `json:"accessAllowedEmails,omitempty"`
 	RemotePasswordHash string                                  `json:"remotePasswordHash,omitempty"`
@@ -94,6 +84,8 @@ type RuntimeView struct {
 type Options struct {
 	// AuthToken, when non-empty, requires "Authorization: Bearer <token>" or "?token=<token>" on all /api/* requests.
 	AuthToken string
+	// LocalAddr is the local HTTP listen URL (e.g. "http://127.0.0.1:4317") exposed via Tailscale Serve.
+	LocalAddr string
 	// AllowedOrigins restricts CORS origins for /api/* and /sdk/*. Defaults to "*" when empty.
 	AllowedOrigins []string
 	// AppID, when non-empty, scopes runtime enable/disable toggles to this host app.
@@ -1415,148 +1407,67 @@ func (s *Server) handleLogoutProfile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func maskTunnelToken(tok string) string {
-	s := strings.TrimSpace(tok)
-	if len(s) <= 10 {
-		if len(s) <= 4 {
-			return "••••"
-		}
-		return s[:4] + "••••"
+func (s *Server) resolvedLocalAddr(r *http.Request) string {
+	if addr := strings.TrimSpace(s.opts.LocalAddr); addr != "" {
+		return addr
 	}
-	return s[:6] + "••••" + s[len(s)-4:]
-}
-
-func (s *Server) recordTunnelTokenLocked(tok, pubURL string) {
-	tok = strings.TrimSpace(tok)
-	if tok == "" {
-		return
+	if r != nil && isLocalDirectRequest(r) && strings.TrimSpace(r.Host) != "" {
+		return "http://" + r.Host
 	}
-	pubURL = strings.TrimSpace(pubURL)
-	label := pubURL
-	if label == "" {
-		label = maskTunnelToken(tok)
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	entry := TunnelTokenEntry{
-		ID:        randomIDHex(6),
-		Label:     label,
-		Token:     tok,
-		PublicURL: pubURL,
-		LastUsed:  now,
-	}
-	filtered := make([]TunnelTokenEntry, 0, len(s.prefs.TunnelHistory)+1)
-	filtered = append(filtered, entry)
-	for _, existing := range s.prefs.TunnelHistory {
-		if existing.Token == tok {
-			continue
-		}
-		filtered = append(filtered, existing)
-		if len(filtered) >= 10 {
-			break
-		}
-	}
-	s.prefs.TunnelHistory = filtered
-}
-
-func randomIDHex(nBytes int) string {
-	b := make([]byte, nBytes)
-	if _, err := rand.Read(b); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(b)
+	return "http://127.0.0.1:4317"
 }
 
 func (s *Server) handleGetTunnel(w http.ResponseWriter, r *http.Request) {
-	s.tunnelMu.Lock()
-	running := s.activeTunnel != nil
-	u := s.tunnelURL
-	s.tunnelMu.Unlock()
+	localAddr := s.resolvedLocalAddr(r)
+	st, err := tunnel.Status(r.Context(), localAddr)
 	s.mu.Lock()
-	hasToken := strings.TrimSpace(s.prefs.TunnelToken) != "" || strings.TrimSpace(os.Getenv("CLOUDFLARE_TUNNEL_TOKEN")) != ""
-	pubURL := s.prefs.TunnelPublicURL
-	hist := make([]map[string]any, 0, len(s.prefs.TunnelHistory))
-	for _, h := range s.prefs.TunnelHistory {
-		hist = append(hist, map[string]any{
-			"id":           h.ID,
-			"label":        h.Label,
-			"tokenPreview": maskTunnelToken(h.Token),
-			"publicUrl":    h.PublicURL,
-			"lastUsed":     h.LastUsed,
-			"active":       h.Token == s.prefs.TunnelToken,
-		})
-	}
+	savedSvc := strings.TrimSpace(s.prefs.TailscaleService)
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"running":        running,
-		"url":            u,
-		"hasTunnelToken": hasToken,
-		"publicUrl":      pubURL,
-		"history":        hist,
-	})
+
+	svc := st.Service
+	if svc == "" {
+		svc = savedSvc
+	}
+	remoteURL := st.URL
+	if st.Running && s.opts.AuthToken != "" && strings.HasPrefix(remoteURL, "http") {
+		remoteURL += "/?token=" + s.opts.AuthToken
+	}
+
+	s.tunnelMu.Lock()
+	if st.Running {
+		s.tunnelURL = remoteURL
+	} else {
+		s.tunnelURL = ""
+	}
+	s.tunnelMu.Unlock()
+
+	resp := map[string]any{
+		"provider":  "tailscale",
+		"installed": st.Installed,
+		"running":   st.Running,
+		"url":       remoteURL,
+		"service":   svc,
+	}
+	if err != nil && !st.Installed {
+		resp["error"] = err.Error()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleToggleTunnel(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Enabled        *bool   `json:"enabled"`
-		TunnelToken    *string `json:"tunnelToken,omitempty"`
-		PublicURL      *string `json:"publicUrl,omitempty"`
-		TunnelID       string  `json:"tunnelId,omitempty"`
-		DeleteTunnelID string  `json:"deleteTunnelId,omitempty"`
+		Enabled *bool   `json:"enabled"`
+		Service *string `json:"service,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 
-	if body.DeleteTunnelID != "" {
+	if body.Service != nil {
+		normalized := tunnel.NormalizeServiceName(*body.Service)
 		s.mu.Lock()
-		next := make([]TunnelTokenEntry, 0, len(s.prefs.TunnelHistory))
-		for _, h := range s.prefs.TunnelHistory {
-			if h.ID == body.DeleteTunnelID {
-				if h.Token == s.prefs.TunnelToken {
-					s.prefs.TunnelToken = ""
-					s.prefs.TunnelPublicURL = ""
-				}
-				continue
-			}
-			next = append(next, h)
-		}
-		s.prefs.TunnelHistory = next
-		s.savePrefsLocked()
-		s.mu.Unlock()
-		s.handleGetTunnel(w, r)
-		return
-	}
-
-	if body.TunnelID != "" {
-		s.mu.Lock()
-		for _, h := range s.prefs.TunnelHistory {
-			if h.ID == body.TunnelID {
-				s.prefs.TunnelToken = h.Token
-				s.prefs.TunnelPublicURL = h.PublicURL
-				s.recordTunnelTokenLocked(h.Token, h.PublicURL)
-				s.savePrefsLocked()
-				break
-			}
-		}
-		s.mu.Unlock()
-		if body.Enabled == nil {
-			s.handleGetTunnel(w, r)
-			return
-		}
-	}
-
-	if body.TunnelToken != nil || body.PublicURL != nil {
-		s.mu.Lock()
-		if body.TunnelToken != nil {
-			s.prefs.TunnelToken = strings.TrimSpace(*body.TunnelToken)
-		}
-		if body.PublicURL != nil {
-			s.prefs.TunnelPublicURL = strings.TrimSpace(*body.PublicURL)
-		}
-		if s.prefs.TunnelToken != "" {
-			s.recordTunnelTokenLocked(s.prefs.TunnelToken, s.prefs.TunnelPublicURL)
-		}
+		s.prefs.TailscaleService = normalized
 		s.savePrefsLocked()
 		s.mu.Unlock()
 		if body.Enabled == nil {
@@ -1564,6 +1475,11 @@ func (s *Server) handleToggleTunnel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	localAddr := s.resolvedLocalAddr(r)
+	s.mu.Lock()
+	savedSvc := strings.TrimSpace(s.prefs.TailscaleService)
+	s.mu.Unlock()
 
 	enabled := body.Enabled != nil && *body.Enabled
 	if !enabled {
@@ -1575,46 +1491,21 @@ func (s *Server) handleToggleTunnel(w http.ResponseWriter, r *http.Request) {
 		if tun != nil {
 			tun.Stop()
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"running": false,
-			"url":     "",
-		})
-		return
-	}
-
-	s.tunnelMu.Lock()
-	if s.activeTunnel != nil {
-		u := s.tunnelURL
-		s.tunnelMu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{
-			"running": true,
-			"url":     u,
-		})
-		return
-	}
-	s.tunnelMu.Unlock()
-
-	s.mu.Lock()
-	savedToken := strings.TrimSpace(s.prefs.TunnelToken)
-	savedPubURL := strings.TrimSpace(s.prefs.TunnelPublicURL)
-	s.mu.Unlock()
-	if savedToken == "" {
-		savedToken = strings.TrimSpace(os.Getenv("CLOUDFLARE_TUNNEL_TOKEN"))
-	}
-
-	var (
-		tun *tunnel.Tunnel
-		err error
-	)
-	if savedToken != "" {
-		tun, err = tunnel.StartWithToken(context.Background(), savedToken, savedPubURL)
-	} else {
-		host := r.Host
-		if host == "" {
-			host = "127.0.0.1:4317"
+		if err := tunnel.Stop(r.Context(), localAddr, savedSvc); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
 		}
-		tun, err = tunnel.Start(context.Background(), "http://"+host)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"provider":  "tailscale",
+			"installed": true,
+			"running":   false,
+			"url":       "",
+			"service":   savedSvc,
+		})
+		return
 	}
+
+	tun, err := tunnel.Start(r.Context(), localAddr, savedSvc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1629,9 +1520,24 @@ func (s *Server) handleToggleTunnel(w http.ResponseWriter, r *http.Request) {
 	s.tunnelURL = remoteURL
 	s.tunnelMu.Unlock()
 
+	activeSvc := tun.Service()
+	if activeSvc != "" {
+		s.mu.Lock()
+		if s.prefs.TailscaleService == "" {
+			s.prefs.TailscaleService = activeSvc
+			s.savePrefsLocked()
+		}
+		s.mu.Unlock()
+	} else {
+		activeSvc = savedSvc
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"running": true,
-		"url":     remoteURL,
+		"provider":  "tailscale",
+		"installed": true,
+		"running":   true,
+		"url":       remoteURL,
+		"service":   activeSvc,
 	})
 }
 

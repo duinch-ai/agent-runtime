@@ -1,188 +1,181 @@
-// Package tunnel manages an ephemeral Cloudflare Quick Tunnel (trycloudflare.com)
-// to expose a local Web UI server over HTTPS for remote access.
+// Package tunnel manages remote HTTPS access to the local Agent Runtime Web UI
+// via Tailscale Serve (tailnet-only HTTPS reverse proxy).
 package tunnel
 
 import (
-	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"net/url"
+	"os"
 	"os/exec"
-	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
 
-var tryCloudflareRe = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
+// StatusInfo describes the current Tailscale Serve state for a local target URL.
+type StatusInfo struct {
+	Installed bool   `json:"installed"`
+	Running   bool   `json:"running"`
+	URL       string `json:"url"`
+	Service   string `json:"service,omitempty"`
+}
 
-// Tunnel represents a running cloudflared quick-tunnel process.
+// Tunnel represents an active Tailscale Serve configuration for a local URL.
 type Tunnel struct {
-	url    string
-	cmd    *exec.Cmd
-	cancel context.CancelFunc
-	done   chan struct{}
-	once   sync.Once
+	url       string
+	localURL  string
+	service   string
+	once      sync.Once
 }
 
-// Start launches `cloudflared tunnel --no-autoupdate --url <localURL>` and waits
-// up to 20 seconds for the public trycloudflare.com URL to appear.
-func Start(parent context.Context, localURL string) (*Tunnel, error) {
-	binPath, err := exec.LookPath("cloudflared")
-	if err != nil {
-		return nil, errors.New("cloudflared binary not found in PATH (install via `brew install cloudflared` or https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)")
+// FindBinary locates the `tailscale` CLI executable on the host.
+func FindBinary() (string, error) {
+	if p, err := exec.LookPath("tailscale"); err == nil && p != "" {
+		return p, nil
 	}
-
-	ctx, cancel := context.WithCancel(parent)
-	cmd := exec.CommandContext(ctx, binPath, "tunnel", "--no-autoupdate", "--url", localURL)
-
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("tunnel stderr pipe: %w", err)
+	candidates := []string{
+		"/usr/local/bin/tailscale",
+		"/opt/homebrew/bin/tailscale",
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("tunnel stdout pipe: %w", err)
+	if runtime.GOOS == "darwin" {
+		candidates = append(candidates, "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
 	}
-
-	if err := cmd.Start(); err != nil {
-		cancel()
-		return nil, fmt.Errorf("start cloudflared: %w", err)
-	}
-
-	done := make(chan struct{})
-	urlCh := make(chan string, 1)
-
-	scan := func(r io.Reader) {
-		sc := bufio.NewScanner(r)
-		for sc.Scan() {
-			if m := tryCloudflareRe.FindString(sc.Text()); m != "" {
-				select {
-				case urlCh <- m:
-				default:
-				}
-			}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && !info.IsDir() {
+			return c, nil
 		}
 	}
-	go scan(stderr)
-	go scan(stdout)
-	go func() {
-		_ = cmd.Wait()
-		close(done)
-	}()
-
-	timer := time.NewTimer(20 * time.Second)
-	defer timer.Stop()
-
-	select {
-	case publicURL := <-urlCh:
-		return &Tunnel{
-			url:    publicURL,
-			cmd:    cmd,
-			cancel: cancel,
-			done:   done,
-		}, nil
-	case <-done:
-		cancel()
-		return nil, errors.New("cloudflared exited before publishing a tunnel URL")
-	case <-timer.C:
-		cancel()
-		<-done
-		return nil, errors.New("timed out waiting for cloudflared tunnel URL")
-	case <-parent.Done():
-		cancel()
-		<-done
-		return nil, parent.Err()
-	}
+	return "", errors.New("tailscale CLI not found (install Tailscale from https://tailscale.com/download)")
 }
 
-// StartWithToken launches a persistent named Cloudflare Tunnel using a Zero Trust tunnel token
-// (`cloudflared tunnel --no-autoupdate run --token <token>`).
-func StartWithToken(parent context.Context, tunnelToken, publicURL string) (*Tunnel, error) {
-	tunnelToken = strings.TrimSpace(tunnelToken)
-	if tunnelToken == "" {
-		return nil, errors.New("tunnel token is empty")
+// NormalizeServiceName normalizes an optional Tailscale Service name (e.g. "ar" -> "svc:ar").
+func NormalizeServiceName(name string) string {
+	s := strings.TrimSpace(name)
+	if s == "" {
+		return ""
 	}
-	binPath, err := exec.LookPath("cloudflared")
+	if !strings.HasPrefix(s, "svc:") {
+		s = "svc:" + s
+	}
+	return s
+}
+
+// Status inspects `tailscale serve status --json` to determine whether localURL
+// is currently exposed via Tailscale Serve (either as a Service or node-level serve).
+func Status(parent context.Context, localURL string) (StatusInfo, error) {
+	binPath, err := FindBinary()
 	if err != nil {
-		return nil, errors.New("cloudflared binary not found in PATH (install via `brew install cloudflared` or https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)")
+		return StatusInfo{Installed: false}, err
 	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
 
-	ctx, cancel := context.WithCancel(parent)
-	cmd := exec.CommandContext(ctx, binPath, "tunnel", "--no-autoupdate", "run", "--token", tunnelToken)
-
-	stderr, err := cmd.StderrPipe()
+	out, err := exec.CommandContext(ctx, binPath, "serve", "status", "--json").Output()
 	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("tunnel stderr pipe: %w", err)
+		return StatusInfo{Installed: true}, fmt.Errorf("tailscale serve status: %w", err)
 	}
-	stdout, err := cmd.StdoutPipe()
+	info, parseErr := parseServeStatusJSON(out, localURL)
+	info.Installed = true
+	return info, parseErr
+}
+
+// Start enables Tailscale Serve in the background for localURL.
+// When serviceName is non-empty (e.g. "svc:ar" or "ar"), it serves under that Tailscale Service;
+// otherwise it serves on the current device's Tailscale hostname.
+func Start(parent context.Context, localURL, serviceName string) (*Tunnel, error) {
+	binPath, err := FindBinary()
 	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("tunnel stdout pipe: %w", err)
+		return nil, err
 	}
+	localURL = normalizeLocalURL(localURL)
+	svc := NormalizeServiceName(serviceName)
 
-	if err := cmd.Start(); err != nil {
-		cancel()
-		return nil, fmt.Errorf("start cloudflared: %w", err)
-	}
-
-	done := make(chan struct{})
-	readyCh := make(chan struct{}, 1)
-
-	scan := func(r io.Reader) {
-		sc := bufio.NewScanner(r)
-		for sc.Scan() {
-			line := sc.Text()
-			if strings.Contains(line, "Registered tunnel connection") || strings.Contains(line, "connIndex=") {
-				select {
-				case readyCh <- struct{}{}:
-				default:
-				}
-			}
+	// If already serving this localURL (with matching service if specified), reuse it.
+	if st, stErr := Status(parent, localURL); stErr == nil && st.Running {
+		if svc == "" || strings.EqualFold(st.Service, svc) {
+			return &Tunnel{
+				url:      st.URL,
+				localURL: localURL,
+				service:  st.Service,
+			}, nil
 		}
 	}
-	go scan(stderr)
-	go scan(stdout)
-	go func() {
-		_ = cmd.Wait()
-		close(done)
-	}()
 
-	timer := time.NewTimer(20 * time.Second)
-	defer timer.Stop()
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
 
-	displayURL := strings.TrimSpace(publicURL)
-	if displayURL == "" {
-		displayURL = "Named Cloudflare Tunnel (connected)"
+	args := []string{"serve", "--bg"}
+	if svc != "" {
+		args = append(args, "--service="+svc)
+	}
+	args = append(args, "--https=443", localURL)
+
+	cmd := exec.CommandContext(ctx, binPath, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return nil, fmt.Errorf("tailscale serve failed: %s", msg)
+		}
+		return nil, fmt.Errorf("tailscale serve failed: %w", err)
 	}
 
-	select {
-	case <-readyCh:
-		return &Tunnel{
-			url:    displayURL,
-			cmd:    cmd,
-			cancel: cancel,
-			done:   done,
-		}, nil
-	case <-done:
-		cancel()
-		return nil, errors.New("cloudflared exited before registering tunnel connection (check your tunnel token)")
-	case <-timer.C:
-		cancel()
-		<-done
-		return nil, errors.New("timed out waiting for named Cloudflare Tunnel connection")
-	case <-parent.Done():
-		cancel()
-		<-done
-		return nil, parent.Err()
+	st, err := Status(parent, localURL)
+	if err != nil {
+		return nil, err
 	}
+	if !st.Running || st.URL == "" {
+		return nil, errors.New("tailscale serve started but no HTTPS URL was reported")
+	}
+	return &Tunnel{
+		url:      st.URL,
+		localURL: localURL,
+		service:  st.Service,
+	}, nil
 }
 
-// URL returns the public https://*.trycloudflare.com URL.
+// Stop disables the Tailscale Serve configuration for localURL (without affecting other services).
+func Stop(parent context.Context, localURL, serviceName string) error {
+	binPath, err := FindBinary()
+	if err != nil {
+		return err
+	}
+	localURL = normalizeLocalURL(localURL)
+	svc := NormalizeServiceName(serviceName)
+
+	if svc == "" {
+		if st, stErr := Status(parent, localURL); stErr == nil && st.Running {
+			svc = st.Service
+		} else if stErr == nil && !st.Running {
+			return nil
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+
+	var args []string
+	if svc != "" {
+		args = []string{"serve", "clear", svc}
+	} else {
+		args = []string{"serve", "--https=443", "off"}
+	}
+	out, err := exec.CommandContext(ctx, binPath, args...).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("tailscale serve stop failed: %s", msg)
+		}
+		return fmt.Errorf("tailscale serve stop failed: %w", err)
+	}
+	return nil
+}
+
+// URL returns the tailnet HTTPS URL (e.g. https://ar.tailnet.ts.net).
 func (t *Tunnel) URL() string {
 	if t == nil {
 		return ""
@@ -190,19 +183,127 @@ func (t *Tunnel) URL() string {
 	return t.url
 }
 
-// Stop terminates the cloudflared process and waits for it to exit.
+// Service returns the Tailscale Service name (e.g. "svc:ar"), or empty for node-level serve.
+func (t *Tunnel) Service() string {
+	if t == nil {
+		return ""
+	}
+	return t.service
+}
+
+// Stop turns off this Tailscale Serve route.
 func (t *Tunnel) Stop() {
 	if t == nil {
 		return
 	}
 	t.once.Do(func() {
-		t.cancel()
-		select {
-		case <-t.done:
-		case <-time.After(3 * time.Second):
-			if t.cmd != nil && t.cmd.Process != nil {
-				_ = t.cmd.Process.Kill()
+		_ = Stop(context.Background(), t.localURL, t.service)
+	})
+}
+
+type serveHandler struct {
+	Proxy string `json:"Proxy"`
+}
+
+type serveWebConfig struct {
+	Handlers map[string]serveHandler `json:"Handlers"`
+}
+
+type serveConfig struct {
+	Web      map[string]serveWebConfig `json:"Web"`
+	Services map[string]struct {
+		Web map[string]serveWebConfig `json:"Web"`
+	} `json:"Services"`
+}
+
+func parseServeStatusJSON(raw []byte, localURL string) (StatusInfo, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "{}" || trimmed == "null" {
+		return StatusInfo{}, nil
+	}
+	var cfg serveConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return StatusInfo{}, fmt.Errorf("parse tailscale serve status: %w", err)
+	}
+	targetPort := extractPort(localURL)
+
+	// 1. Check Tailscale Services (e.g. svc:ar)
+	for svcName, svcCfg := range cfg.Services {
+		if u := matchWebMap(svcCfg.Web, targetPort); u != "" {
+			return StatusInfo{
+				Running: true,
+				URL:     u,
+				Service: svcName,
+			}, nil
+		}
+	}
+
+	// 2. Check node-level Web serve
+	if u := matchWebMap(cfg.Web, targetPort); u != "" {
+		return StatusInfo{
+			Running: true,
+			URL:     u,
+		}, nil
+	}
+	return StatusInfo{}, nil
+}
+
+func matchWebMap(web map[string]serveWebConfig, targetPort string) string {
+	for hostPort, wc := range web {
+		for _, h := range wc.Handlers {
+			if proxyMatchesPort(h.Proxy, targetPort) {
+				return formatHTTPSHost(hostPort)
 			}
 		}
-	})
+	}
+	return ""
+}
+
+func normalizeLocalURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "http://127.0.0.1:4317"
+	}
+	if !strings.Contains(s, "://") {
+		s = "http://" + s
+	}
+	return s
+}
+
+func extractPort(raw string) string {
+	u, err := url.Parse(normalizeLocalURL(raw))
+	if err != nil {
+		return "4317"
+	}
+	if p := u.Port(); p != "" {
+		return p
+	}
+	return "4317"
+}
+
+func proxyMatchesPort(proxyTarget, targetPort string) bool {
+	if strings.TrimSpace(proxyTarget) == "" {
+		return false
+	}
+	u, err := url.Parse(normalizeLocalURL(proxyTarget))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "" {
+		return false
+	}
+	return u.Port() == targetPort
+}
+
+func formatHTTPSHost(hostPort string) string {
+	h := strings.TrimSpace(hostPort)
+	h = strings.TrimSuffix(h, ":443")
+	if h == "" {
+		return ""
+	}
+	if strings.HasPrefix(h, "https://") || strings.HasPrefix(h, "http://") {
+		return h
+	}
+	return "https://" + h
 }
