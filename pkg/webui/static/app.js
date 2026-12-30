@@ -201,6 +201,8 @@
     }
     const settingsTitle = document.getElementById("settings-modal-title");
     if (settingsTitle) settingsTitle.textContent = state.lang === "vi" ? "Cài đặt" : "Settings";
+    const settingsBackLabel = document.getElementById("settings-back-label");
+    if (settingsBackLabel) settingsBackLabel.textContent = t("pageTitle");
     const openSettingsBtn = document.getElementById("open-settings-btn");
     if (openSettingsBtn) {
       openSettingsBtn.title = state.lang === "vi" ? "Cài đặt" : "Settings";
@@ -3122,9 +3124,9 @@
     headerMoreBtn?.setAttribute("aria-expanded", "false");
   }
 
-  const settingsModal = document.getElementById("settings-modal");
+  const settingsView = document.getElementById("settings-view");
   const openSettingsBtn = document.getElementById("open-settings-btn");
-  const settingsModalClose = document.getElementById("settings-modal-close");
+  const settingsBackBtn = document.getElementById("settings-back-btn");
   const settingsTsToggle = document.getElementById("settings-ts-toggle");
   const settingsTsCopyBtn = document.getElementById("settings-ts-copy-btn");
   const tunnelForm = document.getElementById("tunnel-form");
@@ -3132,11 +3134,15 @@
   const tunnelFormError = document.getElementById("tunnel-form-error");
 
   function closeHeaderMoreMenu() {
-    // Kept as a no-op helper for callers; unified settings modal handles closing directly.
+    // Kept as a no-op helper for callers.
   }
 
-  function openSettingsModal() {
-    if (!settingsModal) return;
+  function openSettingsModal(updateHash = true) {
+    if (!settingsView) return;
+    stopActiveTest();
+    stopActiveLogin();
+    state.selectedId = null;
+    state.openMenuProfileId = null;
     applyStaticI18n();
     tunnelFormError?.classList.add("hidden");
     setSecurityError("");
@@ -3146,8 +3152,13 @@
     securityTotpSetupBox?.classList.add("hidden");
     securityTotpActions?.classList.remove("hidden");
 
-    settingsModal.classList.remove("hidden");
-    syncModalScrollLock();
+    listView.classList.add("hidden");
+    detailView.classList.add("hidden");
+    settingsView.classList.remove("hidden");
+    if (updateHash) {
+      history.replaceState(null, "", "#settings");
+    }
+    window.scrollTo(0, 0);
 
     apiJSON("/api/tunnel").then((d) => {
       headerTunnelState = {
@@ -3173,16 +3184,19 @@
     }).catch(() => {});
   }
 
-  function closeSettingsModal() {
-    settingsModal?.classList.add("hidden");
-    syncModalScrollLock();
+  function closeSettingsModal(updateHash = true) {
+    if (!settingsView || settingsView.classList.contains("hidden")) return;
+    settingsView.classList.add("hidden");
+    detailView.classList.add("hidden");
+    listView.classList.remove("hidden");
+    if (updateHash) {
+      writeNavHash(null, "overview");
+    }
+    renderList();
   }
 
-  openSettingsBtn?.addEventListener("click", openSettingsModal);
-  settingsModalClose?.addEventListener("click", closeSettingsModal);
-  settingsModal?.addEventListener("click", (e) => {
-    if (e.target === settingsModal) closeSettingsModal();
-  });
+  openSettingsBtn?.addEventListener("click", () => openSettingsModal(true));
+  settingsBackBtn?.addEventListener("click", () => closeSettingsModal(true));
 
   settingsTsToggle?.addEventListener("change", async (e) => {
     const nextEnabled = Boolean(e.currentTarget.checked);
@@ -3334,8 +3348,17 @@
 
   window.addEventListener("hashchange", () => {
     const nav = readNavHash();
+    if (nav.id === "settings") {
+      openSettingsModal(false);
+      return;
+    }
+    settingsView?.classList.add("hidden");
     if (!nav.id) {
       if (state.selectedId) closeDetail();
+      else {
+        detailView.classList.add("hidden");
+        listView.classList.remove("hidden");
+      }
       return;
     }
     if (nav.id !== state.selectedId || nav.tab !== state.detailTab) {
@@ -3343,9 +3366,11 @@
     }
   });
 
-  // Restore detail route on page refresh before streaming runtime status.
+  // Restore detail or settings route on page refresh before streaming runtime status.
   const initialNav = readNavHash();
-  if (initialNav.id) {
+  if (initialNav.id === "settings") {
+    openSettingsModal(false);
+  } else if (initialNav.id) {
     state.selectedId = initialNav.id;
     state.detailTab = initialNav.tab || "overview";
     state.loadingRuntimes = true;
