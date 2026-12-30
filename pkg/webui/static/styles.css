@@ -232,7 +232,7 @@ body.embed .shell {
 }
 
 .row-subtitle.warn {
-  color: #a1a1aa;
+  color: var(--warn);
 }
 
 .pill {
@@ -365,7 +365,8 @@ body.embed .shell {
 
 .fan-val em {
   font-style: normal;
-  font-size: 9px;
+  font-size: 10px;
+  color: var(--text-muted);
   letter-spacing: 0.02em;
 }
 
@@ -1953,7 +1954,7 @@ body.embed .shell {
   margin-top: 10px;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 639px) {
   .runtime-row:not(.footer-row) {
     grid-template-columns: minmax(120px, 1fr) 104px 60px;
     gap: 8px;
@@ -3231,6 +3232,36 @@ body.embed .shell {
 @media (max-width: 1023px) {
   .settings-page-body {
     padding: 4px 0 calc(28px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Tablet refinement (640px - 1023px): keep mobile app chrome, center readable column & show active account */
+@media (min-width: 640px) and (max-width: 1023px) {
+  #runtime-card.card,
+  #detail-view > .detail-tab-panel,
+  #settings-view > .settings-page-body {
+    max-width: 720px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  #detail-view > .detail-tabs {
+    max-width: 720px;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .runtime-row:not(.footer-row):not(.scanning-row),
+  .runtime-row.no-toggle:not(.footer-row):not(.scanning-row) {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 190px) auto 16px;
+    gap: 12px;
+  }
+
+  .row-account {
+    display: block;
+    font-size: 13px;
   }
 }
 

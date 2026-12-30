@@ -14,7 +14,7 @@ func runNativeWindow(title, targetURL string) {
 	}
 	defer w.Destroy()
 	w.SetTitle(title)
-	w.SetSize(712, 540, webview.HintNone)
+	w.SetSize(1040, 680, webview.HintNone)
 	w.Navigate(targetURL)
 	w.Run()
 }
