@@ -322,6 +322,30 @@
     return `<span class="spinner-inline" aria-hidden="true"></span>`;
   }
 
+  function refreshIconSvg(spinning = false) {
+    return `<svg class="${spinning ? "icon-spin" : ""}" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <polyline points="21 3 21 9 15 9" />
+    </svg>`;
+  }
+
+  function downloadIconSvg() {
+    return `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>`;
+  }
+
+  function trashIconSvg() {
+    return `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polyline points="3 6 5 6 21 6" />
+      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+      <path d="M10 11v6M14 11v6" />
+      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+    </svg>`;
+  }
+
   function setButtonPending(btn, label) {
     if (!btn) return () => {};
     const origHtml = btn.innerHTML;
@@ -832,7 +856,7 @@
 
     const installActionHtml =
       canInstall || canUpdate
-        ? `<button id="install-runtime-btn" class="btn ${canInstall || needsUpdate ? "btn-primary" : "btn-secondary"} btn-sm" type="button" title="${esc(actionCmd)}">${actionLabel}</button>`
+        ? `<button id="install-runtime-btn" class="btn ${canInstall || needsUpdate ? "btn-primary" : "btn-secondary"} btn-sm btn-icon-sq" type="button" title="${esc(`${actionLabel}: ${actionCmd}`)}" aria-label="${esc(actionLabel)}">${downloadIconSvg()}</button>`
         : rt.installUrl
           ? `<a class="btn btn-secondary btn-sm" href="${esc(rt.installUrl)}" target="_blank" rel="noreferrer">Install guide</a>`
           : "";
@@ -938,9 +962,9 @@
       tabBodyHtml = `<div class="section-card">
         <div class="section-header">
           <h2 class="section-title">${esc(t("envStatus"))}</h2>
-          <div style="display:flex; gap:8px; align-items:center;">
+          <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
             ${installActionHtml}
-            <button id="detail-recheck-btn" class="btn btn-secondary btn-sm" type="button" ${isRechecking ? "disabled" : ""}>${isRechecking ? `${spinnerHtml()}${esc(t("refreshing"))}` : esc(t("recheck"))}</button>
+            <button id="detail-recheck-btn" class="btn btn-secondary btn-sm btn-icon-sq" type="button" title="${esc(t("recheck"))}" aria-label="${esc(t("recheck"))}" ${isRechecking ? "disabled" : ""}>${refreshIconSvg(isRechecking)}</button>
           </div>
         </div>
         <div class="kv-grid">
@@ -972,9 +996,9 @@
     } else if (activeTab === "models" && isSignedIn) {
       tabBodyHtml = `<div class="section-card">
         <div class="section-header">
-          <h2 class="section-title">Available Models (${models.length})</h2>
-          <button id="load-models-btn" class="btn btn-secondary btn-sm" type="button" ${!rt.installed || isLoadingModels ? "disabled" : ""}>
-            ${isLoadingModels ? `${spinnerHtml()}Refreshing…` : "Refresh"}
+          <h2 class="section-title">${esc(t("availableModels", { count: models.length }))}</h2>
+          <button id="load-models-btn" class="btn btn-secondary btn-sm btn-icon-sq" type="button" title="${esc(t("refresh"))}" aria-label="${esc(t("refresh"))}" ${!rt.installed || isLoadingModels ? "disabled" : ""}>
+            ${refreshIconSvg(isLoadingModels)}
           </button>
         </div>
         ${modelsHtml}
@@ -1479,7 +1503,7 @@
         </div>`
       : `<div class="accounts-toolbar-actions">
           <div class="accounts-primary-actions">
-            ${historyEntries.length ? `<button id="clear-history-btn" class="btn btn-secondary btn-sm" type="button">${esc(t("clear"))}</button>` : ""}
+            ${historyEntries.length ? `<button id="clear-history-btn" class="btn btn-secondary btn-sm btn-icon-sq" type="button" title="${esc(t("clear"))}" aria-label="${esc(t("clear"))}">${trashIconSvg()}</button>` : ""}
           </div>
         </div>`;
 
@@ -2099,7 +2123,8 @@
     });
 
     document.getElementById("clear-history-btn")?.addEventListener("click", async (e) => {
-      const restore = setButtonPending(e.currentTarget, state.lang === "vi" ? "Đang xoá…" : "Clearing…");
+      const btn = e.currentTarget;
+      const restore = setButtonPending(btn, "");
       try {
         await apiJSON(`/api/login-history?runtime=${encodeURIComponent(rt.id)}`, {
           method: "DELETE",
@@ -2337,8 +2362,9 @@
     const metaEl = document.getElementById("install-meta");
     if (!btn || !consoleEl || !metaEl) return;
 
+    const origBtnHtml = btn.innerHTML;
     btn.disabled = true;
-    btn.textContent = action === "install" ? "Installing…" : "Updating…";
+    btn.innerHTML = spinnerHtml();
     consoleEl.classList.remove("hidden");
     metaEl.classList.remove("hidden");
     consoleEl.textContent = "";
@@ -2394,7 +2420,7 @@
               consoleEl.textContent += `\n[error] ${payload.error || "Command exited with error"}\n`;
               metaEl.textContent = "Failed";
               btn.disabled = false;
-              btn.textContent = action === "install" ? "Install" : "Update";
+              btn.innerHTML = origBtnHtml;
             }
           }
           consoleEl.scrollTop = consoleEl.scrollHeight;
@@ -2404,7 +2430,7 @@
       consoleEl.textContent += `[error] ${err.message}\n`;
       metaEl.textContent = "Failed";
       btn.disabled = false;
-      btn.textContent = action === "install" ? "Install" : "Update";
+      btn.innerHTML = origBtnHtml;
     }
   }
 

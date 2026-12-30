@@ -546,6 +546,7 @@ body.embed .shell {
   font-size: 13px;
   line-height: 1.2;
   font-weight: 500;
+  white-space: nowrap;
   border: 1px solid transparent;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease;
@@ -590,6 +591,18 @@ body.embed .shell {
   padding: 0 10px;
   font-size: 12px;
   line-height: 1;
+}
+
+.btn-icon-sq {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.icon-spin {
+  animation: spin 0.9s linear infinite;
 }
 
 /* Detail View */
@@ -2162,6 +2175,10 @@ body.embed .shell {
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .runtime-row {
@@ -2404,15 +2421,14 @@ body.embed .shell {
     font-size: 13px;
   }
 
-  .btn-icon-more {
-    min-width: 34px;
-    min-height: 34px;
-    padding: 5px;
-  }
-
-  .btn-icon-add {
+  .btn-icon-more,
+  .btn-icon-add,
+  .btn-icon-sq {
     width: 34px;
     height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
     border-radius: 9px;
   }
 
