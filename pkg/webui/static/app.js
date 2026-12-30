@@ -346,6 +346,33 @@
     </svg>`;
   }
 
+  function clockIconSvg() {
+    return `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <polyline points="12 7 12 12 15.5 14" />
+    </svg>`;
+  }
+
+  function listIconSvg() {
+    return `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <line x1="8" y1="6" x2="21" y2="6" />
+      <line x1="8" y1="12" x2="21" y2="12" />
+      <line x1="8" y1="18" x2="21" y2="18" />
+      <circle cx="4" cy="6" r="1" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="18" r="1" fill="currentColor" stroke="none" />
+    </svg>`;
+  }
+
+  function slidersIconSvg() {
+    return `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <circle cx="9" cy="7" r="2.2" fill="var(--surface)" />
+      <line x1="4" y1="17" x2="20" y2="17" />
+      <circle cx="15" cy="17" r="2.2" fill="var(--surface)" />
+    </svg>`;
+  }
+
   function setButtonPending(btn, label) {
     if (!btn) return () => {};
     const origHtml = btn.innerHTML;
@@ -484,9 +511,16 @@
     if (!limits || !limits.length) return "";
     const expanded = Boolean(runtimeId && state.limitsExpandedByRuntime.has(runtimeId));
     const visible = expanded ? limits : limits.slice(0, 2);
+    const moreCount = limits.length - 2;
+    const toggleLabel = expanded
+      ? t("less")
+      : state.lang === "vi"
+        ? `+${moreCount} hạn mức`
+        : `+${moreCount} more`;
     const toggleBtn =
       limits.length > 2 && runtimeId
-        ? `<button type="button" class="limits-toggle-btn ${expanded ? "expanded" : ""}" data-toggle-limits="${esc(runtimeId)}" aria-expanded="${expanded}" aria-label="${expanded ? "Show fewer limits" : `Show ${limits.length - 2} more limits`}" title="${expanded ? "Show less" : `Show ${limits.length - 2} more`}">
+        ? `<button type="button" class="limits-toggle-btn ${expanded ? "expanded" : ""}" data-toggle-limits="${esc(runtimeId)}" aria-expanded="${expanded}" aria-label="${expanded ? "Show fewer limits" : `Show ${moreCount} more limits`}" title="${expanded ? "Show less" : `Show ${moreCount} more`}">
+            <span class="limits-toggle-label">${esc(toggleLabel)}</span>
             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>`
         : "";
@@ -499,7 +533,7 @@
           const unavailable = pct === 0 && (!l.resetsAt || l.resetsAt <= 0);
           const resetHtml =
             showReset && reset.short
-              ? `<span class="limit-reset" title="${esc(reset.full)}">· ${esc(reset.short)}</span>`
+              ? `<span class="limit-reset" title="${esc(reset.full)}">${esc(reset.short)}</span>`
               : "";
           return `<div class="limit-item ${showReset ? "with-reset" : ""}" ${reset.full ? `title="${esc(reset.full)}"` : ""}>
             <span>${esc(label)}</span>
@@ -785,6 +819,25 @@
     });
   }
 
+  function formatCompactTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+    if (diffMin >= 0 && diffMin < 60) {
+      return state.lang === "vi" ? `${Math.max(1, diffMin)}p trước` : `${Math.max(1, diffMin)}m ago`;
+    }
+    if (diffMin >= 60 && diffMin < 1440) {
+      const h = Math.floor(diffMin / 60);
+      return state.lang === "vi" ? `${h}g trước` : `${h}h ago`;
+    }
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mi = String(d.getMinutes()).padStart(2, "0");
+    return `${dd}/${mm} ${hh}:${mi}`;
+  }
+
   function eventBadge(ev) {
     switch (ev) {
       case "signed-in":
@@ -846,12 +899,16 @@
     const actionCmd = canInstall ? rt.installCommand : rt.updateCommand;
 
     const diagsHtml = (rt.diagnostics || [])
-      .map(
-        (d) => `<div class="diag-box">
-          <div><strong>${esc(d.code)}</strong>: ${esc(d.message)}</div>
+      .map((d) => {
+        const canQuickLogin = d.code === "signed-out" && rt.installed && Boolean(rt.loginCommand);
+        return `<div class="diag-box">
+          <div class="diag-head">
+            <div><strong>${esc(d.code)}</strong>: ${esc(d.message)}</div>
+            ${canQuickLogin ? `<button id="overview-login-btn" class="btn btn-primary btn-sm" type="button">${esc(t("signIn"))}</button>` : ""}
+          </div>
           ${d.command ? `<code class="diag-cmd mono">${esc(d.command)}</code>` : ""}
-        </div>`
-      )
+        </div>`;
+      })
       .join("");
 
     const installActionHtml =
@@ -1242,6 +1299,17 @@
     document.getElementById("install-runtime-btn")?.addEventListener("click", () => {
       runInstallOrUpdate(rt.id, canInstall ? "install" : "update");
     });
+    document.getElementById("overview-login-btn")?.addEventListener("click", () => {
+      const profState = state.profilesByRuntime.get(rt.id);
+      const targetProfileId = profState?.activeProfileId || rt.activeProfileId || "default";
+      state.detailTab = "accounts";
+      state.accountsSubTab = "list";
+      state.openMenuProfileId = null;
+      state.loginProfileId = targetProfileId;
+      writeNavHash(rt.id, "accounts");
+      renderDetail();
+      runProfileLogin(rt.id, targetProfileId);
+    });
     document.getElementById("load-models-btn")?.addEventListener("click", () => loadModels(rt.id, true));
     document.getElementById("run-test-btn")?.addEventListener("click", () => runLiveTest(rt.id));
     document.getElementById("stop-test-btn")?.addEventListener("click", stopActiveTest);
@@ -1280,7 +1348,7 @@
     const isSysActive = activeId === "default";
     const canLogin = rt.installed && Boolean(rt.loginCommand);
 
-    const renderProfileTitle = (profileId, currentLabel, badgesHtml) => {
+    const renderProfileTitle = (profileId, currentLabel, badgesHtml, isActive = false) => {
       if (state.editingProfileId === profileId) {
         return `<form class="inline-rename-form" data-rename-form="${esc(profileId)}">
           <input class="rename-input" type="text" value="${esc(currentLabel)}" placeholder="Account name or email" />
@@ -1289,6 +1357,7 @@
         </form>`;
       }
       return `<div class="profile-title-line">
+        ${isActive ? `<span class="active-dot" aria-hidden="true"></span>` : ""}
         <span class="profile-name">${esc(currentLabel)}</span>
         ${badgesHtml}
       </div>`;
@@ -1367,7 +1436,7 @@
       rows.push(`<div class="profile-item ${isSysActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingInSys ? "login-open" : ""} ${isSysPending ? "is-pending" : ""}">
         <div class="profile-row-main">
           <div class="profile-info">
-            ${renderProfileTitle("default", sysLabel === "System Default" && isEditingSys ? "" : sysLabel, sysBadges)}
+            ${renderProfileTitle("default", sysLabel === "System Default" && isEditingSys ? "" : sysLabel, sysBadges, isSysActive)}
             <div class="profile-meta">${esc(sysMeta)}</div>
           </div>
           ${
@@ -1399,8 +1468,10 @@
           : "";
       const metaParts = [];
       if (p.account && p.account !== p.label) metaParts.push(p.account);
-      if (p.billing && p.billing !== "unknown") metaParts.push(p.billing);
-      if (p.lastUsedAt) metaParts.push(`${t("lastActive")} ${formatTime(p.lastUsedAt)}`);
+      if (p.billing && p.billing !== "unknown") {
+        metaParts.push(p.billing === "subscription" ? "Sub" : p.billing);
+      }
+      if (p.lastUsedAt) metaParts.push(formatCompactTime(p.lastUsedAt));
       const profLimits = (p.limits && p.limits.length) ? p.limits : (isActive && rt.limits?.length ? rt.limits : []);
       const limitsHtml = profLimits.length ? `<div class="profile-limits">${renderLimits(profLimits, { showReset: true, runtimeId: `${rt.id}:${p.id}` })}</div>` : "";
       const isEditing = state.editingProfileId === p.id;
@@ -1425,7 +1496,7 @@
       rows.push(`<div class="profile-item ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingIn ? "login-open" : ""} ${isProfPending ? "is-pending" : ""}" data-profile-id="${esc(p.id)}" ${canDrag ? `draggable="true"` : ""}>
         <div class="profile-row-main">
           <div class="profile-info">
-            ${renderProfileTitle(p.id, p.label, profBadges)}
+            ${renderProfileTitle(p.id, p.label, profBadges, isActive)}
             ${metaParts.length ? `<div class="profile-meta">${esc(metaParts.join(" · "))}</div>` : ""}
           </div>
           ${
@@ -1434,7 +1505,7 @@
                   ${isProfPending ? `<span class="pending-pill">${spinnerHtml()}${esc(profPendingLabel)}</span>` : ""}
                   ${!isProfPending ? dragHandleBtn : ""}
                   ${!isProfPending && isActive ? `<span class="btn btn-sm btn-active-state">${esc(t("active"))}</span>` : ""}
-                  ${!isProfPending && !isActive && isSignedIn ? `<button type="button" class="btn btn-secondary btn-sm" data-switch-profile="${esc(p.id)}">${esc(t("use"))}</button>` : ""}
+                  ${!isProfPending && !isActive && isSignedIn ? `<button type="button" class="btn btn-secondary btn-sm btn-use-accent" data-switch-profile="${esc(p.id)}">${esc(t("use"))}</button>` : ""}
                   ${!isProfPending && !isSignedIn && canLogin && !isLoggingIn ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="${esc(p.id)}">${esc(t("signIn"))}</button>` : ""}
                   ${!isProfPending ? renderMoreMenu(p.id, { isSignedIn, isSystem: false }) : ""}
                 </div>`
@@ -1467,19 +1538,28 @@
     const historyEntries = state.historyByRuntime.get(rt.id) || [];
     const subTab = state.accountsSubTab === "history" ? "history" : "list";
 
+    const totalAccountsCount = profiles.length + (profiles.length === 0 || isSysActive ? 1 : 0);
+    const mobileHeaderLabel = subTab === "list"
+      ? (state.lang === "vi" ? `${totalAccountsCount} tài khoản` : `${totalAccountsCount} accounts`)
+      : `${t("history")}${historyEntries.length ? ` (${historyEntries.length})` : ""}`;
+
     const subTabsHtml = `<div class="sub-tabs" role="tablist">
       <button type="button" role="tab" aria-selected="${subTab === "list" ? "true" : "false"}" class="sub-tab ${subTab === "list" ? "active" : ""}" data-accounts-subtab="list">${esc(t("listAccount"))}</button>
       <button type="button" role="tab" aria-selected="${subTab === "history" ? "true" : "false"}" class="sub-tab ${subTab === "history" ? "active" : ""}" data-accounts-subtab="history">${esc(t("history"))}${historyEntries.length ? ` <span class="sub-tab-count">${historyEntries.length}</span>` : ""}</button>
-    </div>`;
+    </div>
+    <span class="accounts-mobile-title">${esc(mobileHeaderLabel)}</span>`;
 
     const isRefreshingProf = state.refreshingProfiles.has(rt.id);
     const isSavingSmartSort = isPending(`smartSort:${rt.id}`);
     const isSavingAutoSwitch = isPending(`autoSwitch:${rt.id}`);
+    const hasActiveAccountPref = smartSort || autoSwitch;
     const headerActionsHtml = subTab === "list"
       ? `<div class="accounts-toolbar-actions">
           <div class="accounts-primary-actions">
             ${isRefreshingProf ? `<span class="accounts-refresh-spinner" role="status" aria-label="${esc(t("refreshing"))}" title="${esc(t("refreshing"))}">${spinnerHtml()}</span>` : ""}
             ${supportsVault && isSysActive && rt.auth?.status === "signed-in" ? `<button id="capture-profile-btn" class="btn btn-primary btn-sm" type="button">${esc(t("saveCurrent"))}</button>` : ""}
+            <button id="mobile-toggle-history-btn" class="btn btn-secondary btn-sm btn-icon-sq mobile-only-btn" type="button" title="${esc(t("history"))}" aria-label="${esc(t("history"))}">${clockIconSvg()}</button>
+            ${profiles.length > 1 ? `<button id="mobile-accounts-prefs-btn" class="btn btn-secondary btn-sm btn-icon-sq mobile-only-btn ${hasActiveAccountPref ? "is-active-icon" : ""}" type="button" title="${esc(state.lang === "vi" ? "Tuỳ chọn tài khoản" : "Account options")}" aria-label="${esc(state.lang === "vi" ? "Tuỳ chọn tài khoản" : "Account options")}">${slidersIconSvg()}</button>` : ""}
             <button id="toggle-add-profile-btn" class="btn btn-secondary btn-sm btn-icon-add" type="button" title="${esc(t("addAccount"))}" aria-label="${esc(t("addAccount"))}">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
@@ -1505,6 +1585,7 @@
         </div>`
       : `<div class="accounts-toolbar-actions">
           <div class="accounts-primary-actions">
+            <button id="mobile-toggle-history-btn" class="btn btn-secondary btn-sm btn-icon-sq mobile-only-btn" type="button" title="${esc(t("listAccount"))}" aria-label="${esc(t("listAccount"))}">${listIconSvg()}</button>
             ${historyEntries.length ? `<button id="clear-history-btn" class="btn btn-secondary btn-sm btn-icon-sq" type="button" title="${esc(t("clear"))}" aria-label="${esc(t("clear"))}">${trashIconSvg()}</button>` : ""}
           </div>
         </div>`;
@@ -1575,6 +1656,15 @@
         state.accountsSubTab = next;
         renderDetail();
       });
+    });
+
+    document.getElementById("mobile-toggle-history-btn")?.addEventListener("click", () => {
+      state.accountsSubTab = state.accountsSubTab === "history" ? "list" : "history";
+      renderDetail();
+    });
+
+    document.getElementById("mobile-accounts-prefs-btn")?.addEventListener("click", () => {
+      openAccountsPrefsModal(rt);
     });
     document.getElementById("capture-profile-btn")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
@@ -2678,9 +2768,127 @@
       document.getElementById("about-modal"),
       document.getElementById("auth-modal"),
       document.getElementById("security-modal"),
+      document.getElementById("accounts-prefs-modal"),
     ].some((el) => el && !el.classList.contains("hidden"));
     document.body.classList.toggle("modal-open", anyOpen);
   }
+
+  const accountsPrefsModal = document.getElementById("accounts-prefs-modal");
+  function openAccountsPrefsModal(rt) {
+    if (!accountsPrefsModal || !rt) return;
+    const titleEl = document.getElementById("accounts-prefs-title");
+    const bodyEl = document.getElementById("accounts-prefs-body");
+    const isVi = state.lang === "vi";
+    if (titleEl) titleEl.textContent = isVi ? "Tuỳ chọn tài khoản" : "Account Options";
+
+    const renderBody = () => {
+      if (!bodyEl) return;
+      const profState = state.profilesByRuntime.get(rt.id) || {};
+      const smartSort = Boolean(profState.smartSort);
+      const autoSwitch = Boolean(profState.autoSwitch);
+      const busySmart = isPending(`smartSort:${rt.id}`);
+      const busyAuto = isPending(`autoSwitch:${rt.id}`);
+      bodyEl.innerHTML = `
+        <label class="prefs-sheet-row">
+          <div>
+            <div class="prefs-sheet-title">${busySmart ? spinnerHtml() : ""}${esc(t("smartSort"))}</div>
+            <div class="prefs-sheet-sub">${esc(isVi ? "Tự động sắp xếp theo tài khoản sắp hồi hạn mức sớm nhất" : "Automatically sort by earliest quota reset")}</div>
+          </div>
+          <span class="switch">
+            <input id="modal-smart-sort-input" type="checkbox" ${smartSort ? "checked" : ""} ${busySmart ? "disabled" : ""} />
+            <span class="slider"></span>
+          </span>
+        </label>
+        <div class="account-menu-sep" role="separator"></div>
+        <label class="prefs-sheet-row">
+          <div>
+            <div class="prefs-sheet-title">${busyAuto ? spinnerHtml() : ""}${esc(t("autoSwitch"))}</div>
+            <div class="prefs-sheet-sub">${esc(isVi ? "Tự động chuyển sang tài khoản kế tiếp khi chạm 100% hạn mức" : "Auto-switch in priority order when quota hits 100%")}</div>
+          </div>
+          <span class="switch">
+            <input id="modal-auto-switch-input" type="checkbox" ${autoSwitch ? "checked" : ""} ${busyAuto ? "disabled" : ""} />
+            <span class="slider"></span>
+          </span>
+        </label>
+      `;
+
+      document.getElementById("modal-smart-sort-input")?.addEventListener("change", async (e) => {
+        const key = `smartSort:${rt.id}`;
+        if (isPending(key)) return;
+        const nextEnabled = Boolean(e.currentTarget.checked);
+        const ps = state.profilesByRuntime.get(rt.id) || {};
+        setPending(key);
+        renderBody();
+        try {
+          const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/smart-sort`, {
+            method: "PUT",
+            body: JSON.stringify({ enabled: nextEnabled }),
+          });
+          state.profilesByRuntime.set(rt.id, {
+            ...ps,
+            smartSort: Boolean(data.smartSort),
+            activeProfileId: data.activeProfileId || ps.activeProfileId,
+            profiles: data.profiles || ps.profiles,
+          });
+          if (data.runtimeView) {
+            const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+            if (idx >= 0) state.runtimes[idx] = data.runtimeView;
+          }
+          showToast(data.switchedTo ? `Auto-switched to ${data.switchedTo.label}` : (nextEnabled ? "Smart sort enabled" : "Manual sort unlocked"));
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          clearPending(key);
+          renderBody();
+          if (state.selectedId === rt.id) renderDetail();
+        }
+      });
+
+      document.getElementById("modal-auto-switch-input")?.addEventListener("change", async (e) => {
+        const key = `autoSwitch:${rt.id}`;
+        if (isPending(key)) return;
+        const nextEnabled = Boolean(e.currentTarget.checked);
+        const ps = state.profilesByRuntime.get(rt.id) || {};
+        setPending(key);
+        renderBody();
+        try {
+          const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/auto-switch`, {
+            method: "PUT",
+            body: JSON.stringify({ enabled: nextEnabled }),
+          });
+          state.profilesByRuntime.set(rt.id, {
+            ...ps,
+            autoSwitch: Boolean(data.autoSwitch),
+            activeProfileId: data.activeProfileId || ps.activeProfileId,
+            profiles: data.profiles || ps.profiles,
+          });
+          if (data.runtimeView) {
+            const idx = state.runtimes.findIndex((r) => r.id === rt.id);
+            if (idx >= 0) state.runtimes[idx] = data.runtimeView;
+          }
+          showToast(data.switchedTo ? `Auto-switched to ${data.switchedTo.label}` : (nextEnabled ? "Auto switch enabled" : "Auto switch disabled"));
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          clearPending(key);
+          renderBody();
+          if (state.selectedId === rt.id) renderDetail();
+        }
+      });
+    };
+
+    renderBody();
+    accountsPrefsModal.classList.remove("hidden");
+    syncModalScrollLock();
+  }
+  function closeAccountsPrefsModal() {
+    accountsPrefsModal?.classList.add("hidden");
+    syncModalScrollLock();
+  }
+  document.getElementById("accounts-prefs-close")?.addEventListener("click", closeAccountsPrefsModal);
+  accountsPrefsModal?.addEventListener("click", (e) => {
+    if (e.target === accountsPrefsModal) closeAccountsPrefsModal();
+  });
 
   function openAcpModal() {
     acpForm.reset();

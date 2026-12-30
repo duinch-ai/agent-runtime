@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-title" content="Agent Runtime" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Agent Runtime</title>
-    <link rel="stylesheet" href="./styles.css?v=20261230-mobile9" />
+    <link rel="stylesheet" href="./styles.css?v=20261230-mobile10" />
   </head>
   <body>
     <main class="shell">
@@ -270,6 +270,21 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261230-mobile9" defer></script>
+    <!-- Accounts Preferences Modal (Smart sort & Auto switch) -->
+    <div id="accounts-prefs-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="accounts-prefs-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="accounts-prefs-title">Account Options</h2>
+          <button id="accounts-prefs-close" class="icon-btn" type="button" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div id="accounts-prefs-body" class="security-form"></div>
+      </div>
+    </div>
+
+    <script src="./app.js?v=20261230-mobile10" defer></script>
   </body>
 </html>

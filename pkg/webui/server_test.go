@@ -406,3 +406,26 @@ func TestGetSingleRuntimeAndStaticCache(t *testing.T) {
 		t.Fatalf("index Cache-Control = %q, want no-store", cc)
 	}
 }
+
+func TestIsLocalCallbackURL(t *testing.T) {
+	valid := []string{
+		"http://localhost:54321/callback?code=abc&state=xyz",
+		"http://127.0.0.1:8080/oauth2callback?code=123",
+	}
+	for _, u := range valid {
+		if _, ok := isLocalCallbackURL(u); !ok {
+			t.Fatalf("expected valid loopback callback URL: %q", u)
+		}
+	}
+	invalid := []string{
+		"https://example.com/callback?code=abc",
+		"http://169.254.169.254:80/latest/meta-data",
+		"http://localhost/no-port",
+		"just-a-plain-auth-code",
+	}
+	for _, u := range invalid {
+		if _, ok := isLocalCallbackURL(u); ok {
+			t.Fatalf("expected rejected non-loopback/invalid URL: %q", u)
+		}
+	}
+}

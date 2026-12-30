@@ -756,11 +756,18 @@ body.embed .shell {
 .diag-box {
   margin-top: 12px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: 10px;
   background: rgba(229, 181, 103, 0.09);
   border: 1px solid rgba(229, 181, 103, 0.22);
   font-size: 12.5px;
   color: #f3d59b;
+}
+
+.diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .diag-cmd {
@@ -2002,6 +2009,64 @@ body.embed .shell {
   margin-right: 0;
 }
 
+.accounts-mobile-title,
+.mobile-only-btn {
+  display: none;
+}
+
+.active-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.16);
+  flex-shrink: 0;
+}
+
+.btn-use-accent {
+  background: rgba(59, 130, 246, 0.15);
+  border-color: rgba(59, 130, 246, 0.28);
+  color: #60a5fa;
+}
+
+.btn-use-accent:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.24);
+  color: #93c5fd;
+}
+
+.btn.is-active-icon {
+  color: #60a5fa;
+  border-color: rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.limits-toggle-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-right: 3px;
+}
+
+.prefs-sheet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+}
+
+.prefs-sheet-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.prefs-sheet-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
 .accounts-toggles-group {
   display: inline-flex;
   align-items: center;
@@ -2282,79 +2347,75 @@ body.embed .shell {
 
   /* Detail Header spacing handled inside .detail-topbar */
 
-  /* iOS Segmented Pill Tab Bar */
+  /* Clean flat underline primary Tab Bar with edge-fade scroll cue (distinct from cards/buttons below) */
   .detail-tabs {
-    margin: 0 0 14px;
-    padding: 4px;
-    gap: 4px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
+    margin: 0 -16px 12px;
+    padding: 0 16px;
+    gap: 2px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
     -webkit-overflow-scrolling: touch;
     scroll-snap-type: x proximity;
+    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 88%, transparent 100%);
   }
 
   .detail-tab {
-    flex: 1 0 auto;
+    flex: 0 0 auto;
     justify-content: center;
-    min-height: 36px;
-    padding: 6px 14px;
-    margin-bottom: 0;
-    border-bottom: none;
-    border-radius: 9px;
+    min-height: 38px;
+    padding: 8px 12px 9px;
+    margin-bottom: -1px;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
     font-size: 13.5px;
     font-weight: 500;
     scroll-snap-align: start;
   }
 
   .detail-tab.active {
-    background: var(--surface-elevated);
+    background: transparent;
     color: #ffffff;
-    border-bottom: none;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    border-bottom-color: var(--accent);
+    box-shadow: none;
   }
 
-  /* Sub-tabs as iOS Segmented Control directly on page canvas */
+  /* Single-row mobile Accounts toolbar: count/title on left, 3 square icon actions on right */
   .accounts-section-header {
-    display: grid;
-    grid-template-columns: 1fr auto;
+    display: flex;
+    flex-direction: row;
     align-items: center;
-    gap: 10px 8px;
-    padding: 0;
-    margin-bottom: 12px;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 2px;
+    margin-bottom: 10px;
     border-bottom: none;
   }
 
-  .sub-tabs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    width: 100%;
-    padding: 3px;
-    gap: 3px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
+  .sub-tabs,
+  .accounts-toggles-group {
+    display: none;
   }
 
-  .sub-tab {
-    justify-content: center;
-    min-height: 32px;
-    padding: 4px 10px;
-    border-radius: 7px;
-    font-size: 13px;
-    font-weight: 500;
+  .accounts-mobile-title {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
   }
 
-  .sub-tab.active {
-    background: var(--surface-elevated);
-    border-color: transparent;
-    color: #ffffff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  .mobile-only-btn {
+    display: inline-flex;
   }
 
-  /* Flatten toolbar wrapper with display:contents so primary actions sit on Row 1 next to Segmented Control, and toggles span Row 2 */
   .accounts-toolbar-actions {
-    display: contents;
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .accounts-primary-actions {
@@ -2362,40 +2423,6 @@ body.embed .shell {
     align-items: center;
     justify-content: flex-end;
     gap: 6px;
-    order: 0;
-  }
-
-  .accounts-refresh-pill {
-    font-size: 11.5px;
-    white-space: nowrap;
-  }
-
-  .accounts-toggles-group {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    width: 100%;
-    order: 0;
-  }
-
-  .accounts-toggles-group .auto-switch-toggle {
-    justify-content: space-between;
-    padding: 8px 12px;
-    border-radius: 12px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    min-height: 42px;
-    gap: 6px;
-  }
-
-  .accounts-toggles-group .auto-switch-label {
-    font-size: 12.5px;
-    font-weight: 500;
-    color: var(--text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   /* Touch target sizing & Button Economy */
@@ -2463,28 +2490,27 @@ body.embed .shell {
     height: auto;
   }
 
-  /* Dribbble/iOS-style Usage Quota Bars */
+  /* Compact 2-row Dribbble/iOS Usage Quota Bars */
   .profile-limits {
     margin-top: 10px;
-    padding-top: 8px;
-    border-top: 1px dashed rgba(255, 255, 255, 0.06);
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
   }
 
   .limits-stack {
-    gap: 10px;
+    gap: 9px;
   }
 
   .limit-item {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: auto 1fr auto;
     grid-template-areas:
-      "label pct"
-      "bar bar"
-      "reset reset";
-    align-items: center;
-    gap: 4px 8px;
+      "label reset pct"
+      "bar bar bar";
+    align-items: baseline;
+    gap: 5px 8px;
     width: 100%;
-    white-space: normal;
+    white-space: nowrap;
     font-size: 12.5px;
   }
 
@@ -2516,14 +2542,16 @@ body.embed .shell {
   }
 
   .limit-item.with-reset {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: auto 1fr auto;
   }
 
   .limit-item.with-reset .limit-reset {
     grid-area: reset;
     font-size: 11px;
     color: var(--text-muted);
-    margin-top: -1px;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* Overview: 1 single iOS Grouped Surface directly on page canvas */

@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2199,6 +2200,27 @@ func (s *Server) handleLoginRuntime(w http.ResponseWriter, r *http.Request) {
 	sendSSE("done", payload)
 }
 
+func isLocalCallbackURL(raw string) (*url.URL, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u == nil {
+		return nil, false
+	}
+	if !strings.EqualFold(u.Scheme, "http") {
+		return nil, false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "localhost" && host != "127.0.0.1" {
+		return nil, false
+	}
+	if u.Port() == "" {
+		return nil, false
+	}
+	if p, err := strconv.Atoi(u.Port()); err != nil || p < 1 || p > 65535 {
+		return nil, false
+	}
+	return u, true
+}
+
 func (s *Server) handleLoginInput(w http.ResponseWriter, r *http.Request) {
 	loginID := r.PathValue("loginId")
 	if loginID == "" {
@@ -2219,6 +2241,27 @@ func (s *Server) handleLoginInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "login session is no longer active")
 		return
 	}
+
+	// If the user pasted a localhost OAuth callback URL (e.g. from a remote phone browser),
+	// relay the HTTP GET directly to the CLI's loopback callback listener on this machine first.
+	if cbURL, isCB := isLocalCallbackURL(body.Input); isCB {
+		client := &http.Client{
+			Timeout: 8 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, cbURL.String(), nil)
+		if err == nil {
+			if resp, reqErr := client.Do(req); reqErr == nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				_ = resp.Body.Close()
+				writeJSON(w, http.StatusOK, map[string]any{"sent": true, "relayed": true})
+				return
+			}
+		}
+	}
+
 	text := body.Input
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
