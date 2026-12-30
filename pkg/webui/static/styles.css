@@ -2520,20 +2520,22 @@ body.embed .shell {
   .sub-tabs {
     padding: 3px;
     border-radius: 9px;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.045);
+    border: none;
     gap: 2px;
   }
 
   .sub-tab {
-    padding: 4px 10px;
-    border-radius: 6px;
+    padding: 5px 11px;
+    border: none;
+    border-radius: 7px;
     font-size: 12.5px;
   }
 
   .sub-tab.active {
-    background: var(--surface-elevated);
-    border-color: var(--border-strong);
+    background: rgba(255, 255, 255, 0.11);
+    border: none;
+    color: var(--text);
   }
 
   .accounts-toggles-group {
@@ -3753,16 +3755,16 @@ body.embed .shell {
 
 .settings-segmented {
   display: inline-flex;
-  padding: 2px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--border);
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.045);
+  border: none;
   gap: 2px;
 }
 
 .settings-seg-btn {
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   padding: 4px 11px;
   background: transparent;
   color: var(--text-secondary);
@@ -3778,9 +3780,8 @@ body.embed .shell {
 }
 
 .settings-seg-btn.active {
-  background: var(--surface-elevated);
+  background: rgba(255, 255, 255, 0.11);
   color: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 .settings-repo-link {
