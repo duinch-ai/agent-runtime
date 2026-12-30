@@ -1016,38 +1016,40 @@
     }
 
     detailView.innerHTML = `
-      <button id="back-btn" class="back-btn" type="button">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="15 18 9 12 15 6" />
-        </svg>
-        ${esc(t("pageTitle"))}
-      </button>
+      <div class="detail-topbar">
+        <button id="back-btn" class="back-btn" type="button" aria-label="${esc(t("back"))}">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+          <span class="back-btn-label">${esc(t("pageTitle"))}</span>
+        </button>
 
-      <div class="detail-header">
-        <div class="detail-title-group">
-          <div class="brand-icon">${brandIcon(rt.id)}</div>
-          <div>
-            <div class="row-title-line">
-              <h1 class="detail-title">${esc(rt.name)}</h1>
-              ${statusBadges(rt)}
+        <div class="detail-header">
+          <div class="detail-title-group">
+            <div class="brand-icon">${brandIcon(rt.id)}</div>
+            <div class="detail-title-meta">
+              <div class="row-title-line">
+                <h1 class="detail-title">${esc(rt.name)}</h1>
+                ${statusBadges(rt)}
+              </div>
+              <div class="row-subtitle mono detail-cli-sub">${esc(rt.cliCommand || rt.id)}</div>
             </div>
-            <div class="row-subtitle mono">${esc(rt.cliCommand || rt.id)}</div>
           </div>
-        </div>
-        <div class="detail-actions">
-          ${
-            rt.isPlugin && !isSignedIn
-              ? `<button id="remove-acp-btn" class="btn btn-danger btn-sm" type="button">Remove</button>`
-              : ""
-          }
-          ${
-            state.allowToggle
-              ? `<label class="switch">
-            <input id="detail-toggle" type="checkbox" ${rt.enabled ? "checked" : ""} ${canToggle ? "" : "disabled"} />
-            <span class="slider"></span>
-          </label>`
-              : ""
-          }
+          <div class="detail-actions">
+            ${
+              rt.isPlugin && !isSignedIn
+                ? `<button id="remove-acp-btn" class="btn btn-danger btn-sm" type="button">Remove</button>`
+                : ""
+            }
+            ${
+              state.allowToggle
+                ? `<label class="switch">
+              <input id="detail-toggle" type="checkbox" ${rt.enabled ? "checked" : ""} ${canToggle ? "" : "disabled"} />
+              <span class="slider"></span>
+            </label>`
+                : ""
+            }
+          </div>
         </div>
       </div>
 
@@ -1435,7 +1437,7 @@
     const headerActionsHtml = subTab === "list"
       ? `<div class="accounts-toolbar-actions">
           <div class="accounts-primary-actions">
-            ${isRefreshingProf ? `<span class="pending-pill accounts-refresh-pill" aria-live="polite">${spinnerHtml()}${esc(t("refreshing"))}</span>` : ""}
+            ${isRefreshingProf ? `<span class="accounts-refresh-spinner" role="status" aria-label="${esc(t("refreshing"))}" title="${esc(t("refreshing"))}">${spinnerHtml()}</span>` : ""}
             ${supportsVault && isSysActive && rt.auth?.status === "signed-in" ? `<button id="capture-profile-btn" class="btn btn-primary btn-sm" type="button">${esc(t("saveCurrent"))}</button>` : ""}
             <button id="toggle-add-profile-btn" class="btn btn-secondary btn-sm btn-icon-add" type="button" title="${esc(t("addAccount"))}" aria-label="${esc(t("addAccount"))}">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">

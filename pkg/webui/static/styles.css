@@ -1968,10 +1968,25 @@ body.embed .shell {
 }
 
 /* Accounts toolbar structure (desktop default) */
+.detail-topbar {
+  display: contents;
+}
+
 .accounts-toolbar-actions {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.accounts-refresh-spinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.accounts-refresh-spinner .spinner-inline {
+  margin-right: 0;
 }
 
 .accounts-toggles-group {
@@ -2042,21 +2057,74 @@ body.embed .shell {
     gap: 6px;
   }
 
-  .back-btn {
+  /* Single-row sticky iOS navigation bar for Detail View (Back + Logo + Title) */
+  .detail-topbar {
     position: sticky;
     top: 0;
     z-index: 40;
-    width: calc(100% + 32px);
-    margin: 0 -16px 12px;
-    padding: calc(10px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px));
-    min-height: 44px;
-    background: rgba(11, 11, 14, 0.84);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 -16px 14px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));
+    background: rgba(11, 11, 14, 0.86);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
     border-bottom: 1px solid var(--border);
-    color: var(--accent);
-    font-size: 15px;
-    font-weight: 500;
+  }
+
+  .back-btn {
+    position: static;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    margin: 0;
+    padding: 0;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.05);
+    border-bottom: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    justify-content: center;
+    color: var(--text);
+    flex-shrink: 0;
+  }
+
+  .back-btn-label {
+    display: none;
+  }
+
+  .detail-header {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    gap: 8px;
+  }
+
+  .detail-title-group {
+    min-width: 0;
+    gap: 10px;
+  }
+
+  .detail-title-group .brand-icon {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+  }
+
+  .detail-title-meta {
+    min-width: 0;
+  }
+
+  .detail-title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+
+  .detail-cli-sub {
+    display: none;
   }
 
   /* Flatten List View #runtime-card into standalone native mobile cards (Surface Depth = 1) */
@@ -2195,17 +2263,7 @@ body.embed .shell {
     background: var(--surface-elevated);
   }
 
-  /* Detail Header */
-  .detail-header {
-    gap: 12px;
-    margin-bottom: 14px;
-  }
-
-  .detail-title {
-    font-size: 20px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-  }
+  /* Detail Header spacing handled inside .detail-topbar */
 
   /* iOS Segmented Pill Tab Bar */
   .detail-tabs {
