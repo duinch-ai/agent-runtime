@@ -60,6 +60,7 @@
       this.attachShadow({ mode: "open" });
       this._open = false;
       this._loading = false;
+      this._saving = false;
       this._models = [];
       this._selection = null;
       this._error = "";
@@ -125,11 +126,14 @@
     }
 
     async select(runtime, model, reasoningLevel = "") {
+      if (this._saving) return;
+      this._saving = true;
+      this._error = "";
+      this._render();
       try {
         const data = await this.client.setSelection({ runtime, model, reasoningLevel });
         this._selection = data.selection;
         this._open = false;
-        this._render();
         this.dispatchEvent(
           new CustomEvent("change", {
             detail: this._selection,
@@ -139,6 +143,8 @@
         );
       } catch (err) {
         this._error = err.message;
+      } finally {
+        this._saving = false;
         this._render();
       }
     }
@@ -221,7 +227,9 @@
           .menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 340px; max-width: 460px; max-height: 360px; overflow-y: auto; background: var(--arm-surface, #1d1d20); border: 1px solid var(--arm-border, rgba(255,255,255,0.14)); border-radius: 12px; box-shadow: 0 14px 36px rgba(0,0,0,0.55); padding: 6px; z-index: 999; }
           .menu-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 6px; border-bottom: 1px solid rgba(255,255,255,0.07); margin-bottom: 4px; font-size: 11.5px; color: #8e8e93; }
           .refresh-btn { background: none; border: none; color: #a1a1aa; cursor: pointer; font-size: 11.5px; padding: 2px 6px; border-radius: 5px; }
-          .refresh-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+          .refresh-btn:hover:not(:disabled) { background: rgba(255,255,255,0.08); color: #fff; }
+          .refresh-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+          .menu.saving .item { opacity: 0.6; pointer-events: none; }
           .group-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #8e8e93; padding: 8px 8px 4px; }
           .item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
           .item:hover { background: rgba(255,255,255,0.05); }
@@ -243,10 +251,10 @@
         </button>
         ${
           this._open
-            ? `<div class="menu">
+            ? `<div class="menu ${this._saving ? "saving" : ""}">
                 <div class="menu-head">
                   <span>Active Agent Model</span>
-                  <button class="refresh-btn" type="button">Refresh</button>
+                  <button class="refresh-btn" type="button" ${this._loading || this._saving ? "disabled" : ""}>${this._loading ? "Refreshing…" : "Refresh"}</button>
                 </div>
                 ${menuBody}
               </div>`

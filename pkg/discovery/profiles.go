@@ -523,14 +523,20 @@ func (s *AgentProfileStore) CaptureCurrent(rt types.AgentRuntimeID, req types.Ca
 	return out, created, nil
 }
 
-// AutoScanAll scans host credentials for all vault-supported runtimes on startup,
+// AutoScanAll scans host credentials for all vault-supported runtimes in parallel,
 // copies them into the vault, replaces host auth files with symlinks, and reconciles host-side sign-outs.
 func (s *AgentProfileStore) AutoScanAll() {
+	var wg sync.WaitGroup
 	for _, rt := range types.BuiltInRuntimeIDs {
 		if SupportsHostVault(rt) {
-			s.AutoScanAndLink(rt)
+			wg.Add(1)
+			go func(id types.AgentRuntimeID) {
+				defer wg.Done()
+				s.AutoScanAndLink(id)
+			}(rt)
 		}
 	}
+	wg.Wait()
 }
 
 // AutoScanAndLink reconciles the host auth file for rt with the vault:
@@ -796,6 +802,33 @@ func (s *AgentProfileStore) FinalizeLogin(rt types.AgentRuntimeID, profileID str
 	}
 }
 
+func limitsEqual(a, b []types.AgentUsageLimit) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID ||
+			a[i].Label != b[i].Label ||
+			a[i].UsedPercent != b[i].UsedPercent ||
+			a[i].ResetsAt != b[i].ResetsAt ||
+			a[i].WindowMinutes != b[i].WindowMinutes {
+			return false
+		}
+	}
+	return true
+}
+
+func isRecentTimestamp(iso string, window time.Duration) bool {
+	if iso == "" {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339, iso)
+	if err != nil {
+		return false
+	}
+	return time.Since(ts) < window
+}
+
 // SyncLimits persists the latest probed usage limits (5-hour, weekly token quota) onto a profile or System Default.
 func (s *AgentProfileStore) SyncLimits(rt types.AgentRuntimeID, profileID string, limits []types.AgentUsageLimit) {
 	if len(limits) == 0 {
@@ -808,6 +841,10 @@ func (s *AgentProfileStore) SyncLimits(rt types.AgentRuntimeID, profileID string
 	s.mu.Lock()
 	if profileID == "" || profileID == types.SystemDefaultProfileID {
 		st := s.systemAuth[rt]
+		if limitsEqual(st.Limits, cp) && isRecentTimestamp(st.LimitsCheckedAt, 5*time.Minute) {
+			s.mu.Unlock()
+			return
+		}
 		st.Limits = cp
 		st.LimitsCheckedAt = now
 		s.systemAuth[rt] = st
@@ -817,15 +854,20 @@ func (s *AgentProfileStore) SyncLimits(rt types.AgentRuntimeID, profileID string
 		return
 	}
 	updated := false
+	unchanged := false
 	for i := range s.profiles {
 		if s.profiles[i].Runtime == rt && s.profiles[i].ID == profileID {
+			if limitsEqual(s.profiles[i].Limits, cp) && isRecentTimestamp(s.profiles[i].LimitsCheckedAt, 5*time.Minute) {
+				unchanged = true
+				break
+			}
 			s.profiles[i].Limits = cp
 			s.profiles[i].LimitsCheckedAt = now
 			updated = true
 			break
 		}
 	}
-	if !updated {
+	if unchanged || !updated {
 		s.mu.Unlock()
 		return
 	}

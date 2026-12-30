@@ -40,7 +40,52 @@ type binaryCandidate struct {
 	source types.AgentRuntimeBinarySource
 }
 
+type binaryCacheKey struct {
+	id       types.AgentRuntimeID
+	override string
+}
+
+type cachedBinary struct {
+	bin       *ResolvedBinary
+	checkedAt time.Time
+}
+
+var (
+	binaryCacheMu sync.Mutex
+	binaryCache   = make(map[binaryCacheKey]cachedBinary)
+)
+
+const (
+	binaryCacheFoundTTL   = 60 * time.Second
+	binaryCacheMissingTTL = 15 * time.Second
+)
+
 func ResolveBinary(id types.AgentRuntimeID, override string, recheck bool) (*ResolvedBinary, error) {
+	key := binaryCacheKey{id: id, override: override}
+	if !recheck {
+		binaryCacheMu.Lock()
+		entry, ok := binaryCache[key]
+		binaryCacheMu.Unlock()
+		if ok {
+			ttl := binaryCacheFoundTTL
+			if entry.bin == nil {
+				ttl = binaryCacheMissingTTL
+			}
+			if time.Since(entry.checkedAt) < ttl {
+				if entry.bin == nil {
+					return nil, nil
+				}
+				if info, err := os.Stat(entry.bin.Path); err == nil && info.Mode().IsRegular() {
+					sig := fmt.Sprintf("%s:%d:%d", entry.bin.Path, info.Size(), info.ModTime().UnixMilli())
+					if sig == entry.bin.Signature {
+						cp := *entry.bin
+						return &cp, nil
+					}
+				}
+			}
+		}
+	}
+
 	if recheck {
 		LoginShellPath(true)
 	}
@@ -88,34 +133,44 @@ func ResolveBinary(id types.AgentRuntimeID, override string, recheck bool) (*Res
 			Signature: fmt.Sprintf("%s:%d:%d", cand.path, info.Size(), info.ModTime().UnixMilli()),
 		})
 	}
-	if len(found) == 0 {
-		return nil, nil
-	}
+	var resolved *ResolvedBinary
 	if len(found) == 1 {
-		return &found[0], nil
-	}
-
-	versions := make([]string, len(found))
-	var wg sync.WaitGroup
-	for i, bin := range found {
-		wg.Add(1)
-		go func(idx int, b ResolvedBinary) {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
-			defer cancel()
-			v, _ := ProbeVersion(ctx, b.Path, id, AgentEnvironment(id, b.Path, nil, nil, "", ""))
-			versions[idx] = v
-		}(i, bin)
-	}
-	wg.Wait()
-
-	best := 0
-	for i := 1; i < len(found); i++ {
-		if versions[i] != "" && (versions[best] == "" || CompareVersions(versions[i], versions[best]) > 0) {
-			best = i
+		cp := found[0]
+		resolved = &cp
+	} else if len(found) > 1 {
+		versions := make([]string, len(found))
+		var wg sync.WaitGroup
+		for i, bin := range found {
+			wg.Add(1)
+			go func(idx int, b ResolvedBinary) {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
+				defer cancel()
+				v, _ := ProbeVersion(ctx, b.Path, id, AgentEnvironment(id, b.Path, nil, nil, "", ""))
+				versions[idx] = v
+			}(i, bin)
 		}
+		wg.Wait()
+
+		best := 0
+		for i := 1; i < len(found); i++ {
+			if versions[i] != "" && (versions[best] == "" || CompareVersions(versions[i], versions[best]) > 0) {
+				best = i
+			}
+		}
+		cp := found[best]
+		resolved = &cp
 	}
-	return &found[best], nil
+
+	binaryCacheMu.Lock()
+	if resolved != nil {
+		cp := *resolved
+		binaryCache[key] = cachedBinary{bin: &cp, checkedAt: time.Now()}
+	} else {
+		binaryCache[key] = cachedBinary{bin: nil, checkedAt: time.Now()}
+	}
+	binaryCacheMu.Unlock()
+	return resolved, nil
 }
 
 func searchCandidates(names []string) []binaryCandidate {

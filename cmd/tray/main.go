@@ -514,7 +514,7 @@ func main() {
 }
 
 func fetchActiveTrayRuntimes(ctx context.Context, baseURL, authToken string) ([]trayRuntime, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
 	endpoint := baseURL + "/api/runtimes"

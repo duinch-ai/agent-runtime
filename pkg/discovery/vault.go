@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/duinch-ai/agent-runtime/pkg/types"
@@ -773,11 +774,23 @@ type antigravityHostCreds struct {
 
 func readAntigravityHostCredentials(home string, useKeychain bool) antigravityHostCreds {
 	if useKeychain {
-		return antigravityHostCreds{
-			UnifiedRaw: darwinKeychainReadAccount(agyKeychainService, agyKeychainUnifiedAccount),
-			MainRaw:    darwinKeychainReadAccount(agyKeychainService, agyKeychainAccount),
-			AcpRaw:     darwinKeychainReadAccount(agyKeychainService, agyKeychainAcpAccount),
-		}
+		var creds antigravityHostCreds
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			creds.UnifiedRaw = darwinKeychainReadAccount(agyKeychainService, agyKeychainUnifiedAccount)
+		}()
+		go func() {
+			defer wg.Done()
+			creds.MainRaw = darwinKeychainReadAccount(agyKeychainService, agyKeychainAccount)
+		}()
+		go func() {
+			defer wg.Done()
+			creds.AcpRaw = darwinKeychainReadAccount(agyKeychainService, agyKeychainAcpAccount)
+		}()
+		wg.Wait()
+		return creds
 	}
 	// Non-keychain / test sandbox fallback
 	var creds antigravityHostCreds

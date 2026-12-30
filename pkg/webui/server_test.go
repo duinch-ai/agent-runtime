@@ -359,3 +359,50 @@ func TestRemotePasswordAndTOTPAuth(t *testing.T) {
 		t.Fatalf("expected 200 with CF_Authorization after clearing custom auth, got %d", rec.Code)
 	}
 }
+
+func TestGetSingleRuntimeAndStaticCache(t *testing.T) {
+	svc := service.NewAgentRuntimeService(types.AgentHostConfig{
+		AppID:         "test-app",
+		DataDirectory: t.TempDir(),
+	}, nil)
+	srv := NewServer(svc)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/runtimes/antigravity-cli", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/runtimes/antigravity-cli = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	var view RuntimeView
+	if err := json.NewDecoder(rec.Body).Decode(&view); err != nil {
+		t.Fatalf("decode runtime view: %v", err)
+	}
+	if view.ID != types.RuntimeAntigravity {
+		t.Fatalf("view.ID = %q, want %q", view.ID, types.RuntimeAntigravity)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/runtimes/not-a-valid-runtime", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid runtime id = %d, want 400", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/app.js?v=20261230-perf1", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /app.js?v=... = %d, want 200", rec.Code)
+	}
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "max-age=3600") {
+		t.Fatalf("versioned static asset Cache-Control = %q, want max-age=3600", cc)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Fatalf("index Cache-Control = %q, want no-store", cc)
+	}
+}

@@ -168,7 +168,11 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 		if !isAPI {
-			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			if r.URL.Query().Get("v") != "" && (strings.HasSuffix(r.URL.Path, ".js") || strings.HasSuffix(r.URL.Path, ".css")) {
+				w.Header().Set("Cache-Control", "public, max-age=3600")
+			} else {
+				w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			}
 		}
 		s.mux.ServeHTTP(w, r)
 	})
@@ -439,6 +443,7 @@ func (s *Server) getSelection() *ModelSelection {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/runtimes", s.handleListRuntimes)
 	s.mux.HandleFunc("GET /api/runtimes/stream", s.handleStreamRuntimes)
+	s.mux.HandleFunc("GET /api/runtimes/{id}", s.handleGetRuntime)
 	s.mux.HandleFunc("PATCH /api/runtimes/{id}", s.handleUpdateRuntime)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/default", s.handleSetDefault)
 	s.mux.HandleFunc("GET /api/runtimes/{id}/models", s.handleGetModels)
@@ -635,6 +640,22 @@ func (s *Server) handleStreamRuntimes(w http.ResponseWriter, r *http.Request) {
 	}
 	wg.Wait()
 	sendSSE("done", map[string]any{"ok": true})
+}
+
+func (s *Server) handleGetRuntime(w http.ResponseWriter, r *http.Request) {
+	id := types.AgentRuntimeID(r.PathValue("id"))
+	if !types.IsAgentRuntimeID(id) {
+		writeError(w, http.StatusBadRequest, "invalid runtime id")
+		return
+	}
+	recheck := r.URL.Query().Get("recheck") == "true" || r.URL.Query().Get("refresh") == "1"
+	appID := s.resolveAppID(r)
+	st, err := s.svc.Status(r.Context(), id, recheck)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.toViewForApp(st, appID))
 }
 
 func (s *Server) handleUpdateRuntime(w http.ResponseWriter, r *http.Request) {

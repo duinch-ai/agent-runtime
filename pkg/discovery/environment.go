@@ -142,45 +142,66 @@ func CommonBinaryDirectories(home string) []string {
 }
 
 var (
-	shellPathMu     sync.Mutex
-	cachedShellPath string
-	shellPathLoaded bool
+	shellPathMu        sync.Mutex
+	cachedShellPath    string
+	shellPathLoaded    bool
+	shellPathUpdatedAt time.Time
+	shellPathInFlight  chan struct{}
 )
+
+const shellPathRecheckCooldown = 5 * time.Second
 
 func LoginShellPath(recheck bool) string {
 	if runtime.GOOS == "windows" {
 		return ""
 	}
-	shellPathMu.Lock()
-	if shellPathLoaded && !recheck {
-		p := cachedShellPath
+	for {
+		shellPathMu.Lock()
+		if shellPathLoaded && (!recheck || time.Since(shellPathUpdatedAt) < shellPathRecheckCooldown) {
+			p := cachedShellPath
+			shellPathMu.Unlock()
+			return p
+		}
+		if shellPathInFlight != nil {
+			ch := shellPathInFlight
+			shellPathMu.Unlock()
+			<-ch
+			recheck = false
+			continue
+		}
+		ch := make(chan struct{})
+		shellPathInFlight = ch
 		shellPathMu.Unlock()
-		return p
-	}
-	shellPathMu.Unlock()
 
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/zsh"
-	}
-	home, _ := os.UserHomeDir()
-	const marker = "__AGENT_RUNTIME_PATH__"
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, shell, "-ilc", "printf '%s%s%s' '"+marker+"' \"$PATH\" '"+marker+"'")
-	cmd.Env = []string{"HOME=" + home, "SHELL=" + shell, "TERM=dumb"}
-	out, _ := cmd.Output()
-	re := regexp.MustCompile(marker + `(.*)` + marker)
-	found := ""
-	if m := re.FindStringSubmatch(string(out)); len(m) > 1 {
-		found = m[1]
-	}
+		shell := os.Getenv("SHELL")
+		if shell == "" {
+			shell = "/bin/zsh"
+		}
+		home, _ := os.UserHomeDir()
+		const marker = "__AGENT_RUNTIME_PATH__"
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		cmd := exec.CommandContext(ctx, shell, "-ilc", "printf '%s%s%s' '"+marker+"' \"$PATH\" '"+marker+"'")
+		cmd.Env = []string{"HOME=" + home, "SHELL=" + shell, "TERM=dumb"}
+		out, _ := cmd.Output()
+		cancel()
+		re := regexp.MustCompile(marker + `(.*)` + marker)
+		found := ""
+		if m := re.FindStringSubmatch(string(out)); len(m) > 1 {
+			found = m[1]
+		}
 
-	shellPathMu.Lock()
-	cachedShellPath = found
-	shellPathLoaded = found != ""
-	shellPathMu.Unlock()
-	return found
+		shellPathMu.Lock()
+		if found != "" || !shellPathLoaded {
+			cachedShellPath = found
+		}
+		shellPathLoaded = cachedShellPath != ""
+		shellPathUpdatedAt = time.Now()
+		shellPathInFlight = nil
+		close(ch)
+		res := cachedShellPath
+		shellPathMu.Unlock()
+		return res
+	}
 }
 
 func uniquePath(parts []string) string {

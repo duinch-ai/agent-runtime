@@ -270,6 +270,9 @@
     profilesByRuntime: new Map(),
     historyByRuntime: new Map(),
     loadingModels: new Set(),
+    refreshingProfiles: new Set(),
+    pendingActions: new Set(),
+    pendingLabels: new Map(),
     limitsExpandedByRuntime: new Set(),
     showAddProfile: false,
     editingProfileId: null,
@@ -313,6 +316,37 @@
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;");
+  }
+
+  function spinnerHtml() {
+    return `<span class="spinner-inline" aria-hidden="true"></span>`;
+  }
+
+  function setButtonPending(btn, label) {
+    if (!btn) return () => {};
+    const origHtml = btn.innerHTML;
+    const origDisabled = btn.disabled;
+    btn.disabled = true;
+    btn.innerHTML = `${spinnerHtml()}${esc(label)}`;
+    return () => {
+      btn.disabled = origDisabled;
+      btn.innerHTML = origHtml;
+    };
+  }
+
+  function isPending(key) {
+    return state.pendingActions.has(key);
+  }
+
+  function setPending(key, label = "") {
+    state.pendingActions.add(key);
+    if (label) state.pendingLabels.set(key, label);
+    else state.pendingLabels.delete(key);
+  }
+
+  function clearPending(key) {
+    state.pendingActions.delete(key);
+    state.pendingLabels.delete(key);
   }
 
   let gradSeq = 0;
@@ -684,7 +718,7 @@
     listView.classList.add("hidden");
     detailView.classList.remove("hidden");
     renderDetail();
-    loadProfilesAndHistory(id, true);
+    loadProfilesAndHistory(id, state.detailTab === "accounts");
     const rt = findRuntime(id);
     if (rt && rt.installed && !hasDiagnostic(rt, "runtime-incompatible") && rt.auth?.status === "signed-in") {
       if (!state.modelsByRuntime.has(id) && !state.loadingModels.has(id)) {
@@ -807,10 +841,11 @@
       </div>
     </div>`;
 
+    const isSavingModel = isPending(`model:${rt.id}`);
     const modelsHtml = isLoadingModels
-      ? `<div class="row-subtitle">Probing models from ${esc(rt.name)}…</div>`
+      ? `<div class="row-subtitle"><span class="pending-pill">${spinnerHtml()}Probing models from ${esc(rt.name)}…</span></div>`
       : models.length
-        ? `<div class="model-list">
+        ? `<div class="model-list ${isSavingModel ? "is-pending" : ""}">
             ${autoModelRow}
             ${models
               .map((m) => {
@@ -834,7 +869,7 @@
               })
               .join("")}
           </div>`
-        : `<div class="model-list">${autoModelRow}</div>`;
+        : `<div class="model-list ${isSavingModel ? "is-pending" : ""}">${autoModelRow}</div>`;
 
     const activeModelForRuntime = rt.defaultModel || "";
     const activeLevelForRuntime = rt.defaultReasoningLevel || "";
@@ -890,6 +925,7 @@
         .join("")}
     </div>`;
 
+    const isRechecking = isPending(`recheck:${rt.id}`);
     let tabBodyHtml = "";
     if (activeTab === "overview") {
       tabBodyHtml = `<div class="section-card">
@@ -897,7 +933,7 @@
           <h2 class="section-title">${esc(t("envStatus"))}</h2>
           <div style="display:flex; gap:8px; align-items:center;">
             ${installActionHtml}
-            <button id="detail-recheck-btn" class="btn btn-secondary btn-sm" type="button">${esc(t("recheck"))}</button>
+            <button id="detail-recheck-btn" class="btn btn-secondary btn-sm" type="button" ${isRechecking ? "disabled" : ""}>${isRechecking ? `${spinnerHtml()}${esc(t("refreshing"))}` : esc(t("recheck"))}</button>
           </div>
         </div>
         <div class="kv-grid">
@@ -931,7 +967,7 @@
         <div class="section-header">
           <h2 class="section-title">Available Models (${models.length})</h2>
           <button id="load-models-btn" class="btn btn-secondary btn-sm" type="button" ${!rt.installed || isLoadingModels ? "disabled" : ""}>
-            ${isLoadingModels ? "Refreshing…" : "Refresh"}
+            ${isLoadingModels ? `${spinnerHtml()}Refreshing…` : "Refresh"}
           </button>
         </div>
         ${modelsHtml}
@@ -1047,17 +1083,17 @@
         renderDetail();
         if (next === "overview") {
           try {
-            const refreshed = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}?refresh=1`);
+            const refreshed = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}`);
             const idx = state.runtimes.findIndex((r) => r.id === rt.id);
             if (idx >= 0) state.runtimes[idx] = refreshed;
             if (state.selectedId === rt.id) renderDetail();
           } catch {
-            // Non-fatal
+            // Non-fatal cached overview sync
           }
         } else if (next === "accounts") {
           loadProfilesAndHistory(rt.id, true);
-        } else if (next === "models" && isSignedIn && !state.loadingModels.has(rt.id)) {
-          loadModels(rt.id, true);
+        } else if (next === "models" && isSignedIn && !state.modelsByRuntime.has(rt.id) && !state.loadingModels.has(rt.id)) {
+          loadModels(rt.id, false);
         } else if (next === "test" && isSignedIn && !state.modelsByRuntime.has(rt.id) && !state.loadingModels.has(rt.id)) {
           loadModels(rt.id, false);
         }
@@ -1065,71 +1101,105 @@
     });
 
     document.getElementById("detail-toggle")?.addEventListener("change", async (e) => {
+      const input = e.currentTarget;
+      const nextEnabled = Boolean(input.checked);
+      input.disabled = true;
       try {
-        await updateRuntime(rt.id, { enabled: e.target.checked });
-        showToast(`${e.target.checked ? "Enabled" : "Disabled"} ${rt.name}`);
+        await updateRuntime(rt.id, { enabled: nextEnabled });
+        showToast(`${nextEnabled ? "Enabled" : "Disabled"} ${rt.name}`);
       } catch (err) {
+        input.checked = !nextEnabled;
         showToast(err.message);
-      }
-      renderDetail();
-    });
-
-    document.getElementById("set-default-btn")?.addEventListener("click", async () => {
-      try {
-        await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/default`, { method: "POST" });
-        await loadRuntimes(false);
-        showToast(`${rt.name} set as default`);
+      } finally {
         renderDetail();
-      } catch (err) {
-        showToast(err.message);
       }
     });
 
     document.getElementById("detail-recheck-btn")?.addEventListener("click", async () => {
-      await loadRuntimes(true);
-      await loadProfilesAndHistory(rt.id, true);
+      const key = `recheck:${rt.id}`;
+      if (isPending(key)) return;
+      setPending(key);
       renderDetail();
-      showToast("Rechecked runtimes & account usage");
+      try {
+        await loadRuntimes(true);
+        await loadProfilesAndHistory(rt.id, true);
+        showToast("Rechecked runtimes & account usage");
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        clearPending(key);
+        if (state.selectedId === rt.id) renderDetail();
+      }
     });
 
     document.getElementById("perm-mode-select")?.addEventListener("change", async (e) => {
+      const sel = e.currentTarget;
+      const prevMode = rt.permissionMode;
+      const nextMode = sel.value;
+      sel.disabled = true;
       try {
-        await updateRuntime(rt.id, { permissionMode: e.target.value });
-        showToast(`Permission mode updated to ${e.target.value}`);
+        await updateRuntime(rt.id, { permissionMode: nextMode });
+        showToast(`Permission mode updated to ${nextMode}`);
       } catch (err) {
+        sel.value = prevMode;
         showToast(err.message);
+      } finally {
+        renderDetail();
       }
-      renderDetail();
     });
 
-    document.getElementById("save-binary-btn")?.addEventListener("click", async () => {
-      const val = document.getElementById("binary-path-input").value.trim();
+    document.getElementById("save-binary-btn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const input = document.getElementById("binary-path-input");
+      const clearBtn = document.getElementById("clear-binary-btn");
+      const val = input.value.trim();
+      const restore = setButtonPending(btn, state.lang === "vi" ? "Đang lưu…" : "Saving…");
+      if (input) input.disabled = true;
+      if (clearBtn) clearBtn.disabled = true;
       try {
         await updateRuntime(rt.id, { binaryPath: val });
         showToast("Binary path updated");
       } catch (err) {
         showToast(err.message);
+      } finally {
+        restore();
+        if (input) input.disabled = false;
+        if (clearBtn) clearBtn.disabled = false;
+        renderDetail();
       }
-      renderDetail();
     });
 
-    document.getElementById("clear-binary-btn")?.addEventListener("click", async () => {
+    document.getElementById("clear-binary-btn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const input = document.getElementById("binary-path-input");
+      const saveBtn = document.getElementById("save-binary-btn");
+      const restore = setButtonPending(btn, state.lang === "vi" ? "Đang xoá…" : "Clearing…");
+      if (input) input.disabled = true;
+      if (saveBtn) saveBtn.disabled = true;
       try {
         await updateRuntime(rt.id, { binaryPath: "" });
         showToast("Cleared custom binary path");
       } catch (err) {
         showToast(err.message);
+      } finally {
+        restore();
+        if (input) input.disabled = false;
+        if (saveBtn) saveBtn.disabled = false;
+        renderDetail();
       }
-      renderDetail();
     });
 
-    document.getElementById("remove-acp-btn")?.addEventListener("click", async () => {
+    document.getElementById("remove-acp-btn")?.addEventListener("click", async (e) => {
+      const msg = state.lang === "vi" ? `Xoá runtime tuỳ chỉnh "${rt.name}"?` : `Remove custom runtime "${rt.name}"?`;
+      if (!window.confirm(msg)) return;
+      const restore = setButtonPending(e.currentTarget, state.lang === "vi" ? "Đang xoá…" : "Removing…");
       try {
         await apiJSON(`/api/runtimes/acp/${encodeURIComponent(rt.id)}`, { method: "DELETE" });
         await loadRuntimes(false);
         showToast(`Removed ${rt.name}`);
         closeDetail();
       } catch (err) {
+        restore();
         showToast(err.message);
       }
     });
@@ -1256,7 +1326,10 @@
       const isEditingSys = state.editingProfileId === "default";
       const isMenuOpen = state.openMenuProfileId === "default";
       const isLoggingInSys = state.loginProfileId === "default";
-      rows.push(`<div class="profile-item ${isSysActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingInSys ? "login-open" : ""}">
+      const sysPendingKey = `profile:${rt.id}:default`;
+      const isSysPending = isPending(sysPendingKey);
+      const sysPendingLabel = state.pendingLabels.get(sysPendingKey) || t("loading");
+      rows.push(`<div class="profile-item ${isSysActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingInSys ? "login-open" : ""} ${isSysPending ? "is-pending" : ""}">
         <div class="profile-row-main">
           <div class="profile-info">
             ${renderProfileTitle("default", sysLabel === "System Default" && isEditingSys ? "" : sysLabel, sysBadges)}
@@ -1266,9 +1339,10 @@
           ${
             !isEditingSys
               ? `<div class="profile-actions">
-                  ${isSysActive ? `<span class="btn btn-sm btn-active-state">Active</span>` : ""}
-                  ${!sysSignedIn && canLogin && !isLoggingInSys ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="default">Sign in</button>` : ""}
-                  ${renderMoreMenu("default", { isSignedIn: sysSignedIn, isSystem: true })}
+                  ${isSysPending ? `<span class="pending-pill">${spinnerHtml()}${esc(sysPendingLabel)}</span>` : ""}
+                  ${!isSysPending && isSysActive ? `<span class="btn btn-sm btn-active-state">Active</span>` : ""}
+                  ${!isSysPending && !sysSignedIn && canLogin && !isLoggingInSys ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="default">Sign in</button>` : ""}
+                  ${!isSysPending ? renderMoreMenu("default", { isSignedIn: sysSignedIn, isSystem: true }) : ""}
                 </div>`
               : ""
           }
@@ -1279,6 +1353,7 @@
 
     const autoSwitch = Boolean(profState?.autoSwitch);
     const smartSort = Boolean(profState?.smartSort);
+    const isReordering = isPending(`reorder:${rt.id}`);
     for (let pIdx = 0; pIdx < profiles.length; pIdx++) {
       const p = profiles[pIdx];
       const isActive = activeId === p.id;
@@ -1296,9 +1371,12 @@
       const isEditing = state.editingProfileId === p.id;
       const isMenuOpen = state.openMenuProfileId === p.id;
       const isLoggingIn = state.loginProfileId === p.id;
+      const profPendingKey = `profile:${rt.id}:${p.id}`;
+      const isProfPending = isPending(profPendingKey);
+      const profPendingLabel = state.pendingLabels.get(profPendingKey) || t("loading");
       const priorityPill = autoSwitch ? `<span class="pill pill-priority">#${pIdx + 1}</span>` : "";
       const profBadges = `${priorityPill}${authPill}`;
-      const canDrag = !smartSort && profiles.length > 1 && !isEditing && !isLoggingIn;
+      const canDrag = !smartSort && !isReordering && !isProfPending && profiles.length > 1 && !isEditing && !isLoggingIn;
       const dragHandleBtn = canDrag
         ? `<button type="button" class="btn btn-secondary btn-sm btn-icon-drag" data-drag-handle="${esc(p.id)}" title="Drag to reorder (or press ↑ / ↓)" aria-label="Drag to reorder">
             <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -1309,7 +1387,7 @@
           </button>`
         : "";
 
-      rows.push(`<div class="profile-item ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingIn ? "login-open" : ""}" data-profile-id="${esc(p.id)}" ${canDrag ? `draggable="true"` : ""}>
+      rows.push(`<div class="profile-item ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingIn ? "login-open" : ""} ${isProfPending ? "is-pending" : ""}" data-profile-id="${esc(p.id)}" ${canDrag ? `draggable="true"` : ""}>
         <div class="profile-row-main">
           <div class="profile-info">
             ${renderProfileTitle(p.id, p.label, profBadges)}
@@ -1319,11 +1397,12 @@
           ${
             !isEditing
               ? `<div class="profile-actions">
-                  ${dragHandleBtn}
-                  ${isActive ? `<span class="btn btn-sm btn-active-state">${esc(t("active"))}</span>` : ""}
-                  ${!isActive && isSignedIn ? `<button type="button" class="btn btn-secondary btn-sm" data-switch-profile="${esc(p.id)}">${esc(t("use"))}</button>` : ""}
-                  ${!isSignedIn && canLogin && !isLoggingIn ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="${esc(p.id)}">${esc(t("signIn"))}</button>` : ""}
-                  ${renderMoreMenu(p.id, { isSignedIn, isSystem: false })}
+                  ${isProfPending ? `<span class="pending-pill">${spinnerHtml()}${esc(profPendingLabel)}</span>` : ""}
+                  ${!isProfPending ? dragHandleBtn : ""}
+                  ${!isProfPending && isActive ? `<span class="btn btn-sm btn-active-state">${esc(t("active"))}</span>` : ""}
+                  ${!isProfPending && !isActive && isSignedIn ? `<button type="button" class="btn btn-secondary btn-sm" data-switch-profile="${esc(p.id)}">${esc(t("use"))}</button>` : ""}
+                  ${!isProfPending && !isSignedIn && canLogin && !isLoggingIn ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="${esc(p.id)}">${esc(t("signIn"))}</button>` : ""}
+                  ${!isProfPending ? renderMoreMenu(p.id, { isSignedIn, isSystem: false }) : ""}
                 </div>`
               : ""
           }
@@ -1358,19 +1437,23 @@
       <button type="button" role="tab" aria-selected="${subTab === "history" ? "true" : "false"}" class="sub-tab ${subTab === "history" ? "active" : ""}" data-accounts-subtab="history">${esc(t("history"))}${historyEntries.length ? ` <span class="sub-tab-count">${historyEntries.length}</span>` : ""}</button>
     </div>`;
 
+    const isRefreshingProf = state.refreshingProfiles.has(rt.id);
+    const isSavingSmartSort = isPending(`smartSort:${rt.id}`);
+    const isSavingAutoSwitch = isPending(`autoSwitch:${rt.id}`);
     const headerActionsHtml = subTab === "list"
       ? `<div style="display:flex; gap:12px; align-items:center;">
+          ${isRefreshingProf ? `<span class="pending-pill" aria-live="polite">${spinnerHtml()}${esc(t("refreshing"))}</span>` : ""}
           ${profiles.length > 1 ? `<label class="auto-switch-toggle" title="Automatically sort by earliest quota reset; turn off to reorder manually">
-            <span class="auto-switch-label">${esc(t("smartSort"))}</span>
+            <span class="auto-switch-label">${isSavingSmartSort ? spinnerHtml() : ""}${esc(t("smartSort"))}</span>
             <span class="switch switch-sm">
-              <input id="toggle-smart-sort-input" type="checkbox" ${smartSort ? "checked" : ""} />
+              <input id="toggle-smart-sort-input" type="checkbox" ${smartSort ? "checked" : ""} ${isSavingSmartSort ? "disabled" : ""} />
               <span class="slider"></span>
             </span>
           </label>
           <label class="auto-switch-toggle" title="Auto-switch in priority order when 5h or 7d quota reaches 100%">
-            <span class="auto-switch-label">${esc(t("autoSwitch"))}</span>
+            <span class="auto-switch-label">${isSavingAutoSwitch ? spinnerHtml() : ""}${esc(t("autoSwitch"))}</span>
             <span class="switch switch-sm">
-              <input id="toggle-auto-switch-input" type="checkbox" ${autoSwitch ? "checked" : ""} />
+              <input id="toggle-auto-switch-input" type="checkbox" ${autoSwitch ? "checked" : ""} ${isSavingAutoSwitch ? "disabled" : ""} />
               <span class="slider"></span>
             </span>
           </label>` : ""}
@@ -1454,7 +1537,7 @@
     });
     document.getElementById("capture-profile-btn")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
-      btn.disabled = true;
+      const restore = setButtonPending(btn, state.lang === "vi" ? "Đang lưu…" : "Saving…");
       try {
         const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/capture`, {
           method: "POST",
@@ -1471,8 +1554,8 @@
             : `Updated saved credentials for "${data.profile?.label || "account"}"`
         );
       } catch (err) {
+        restore();
         showToast(err.message);
-        btn.disabled = false;
       }
     });
 
@@ -1491,9 +1574,14 @@
 
     document.getElementById("add-profile-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const label = document.getElementById("new-profile-label")?.value.trim() || "";
+      const form = e.currentTarget;
+      const labelInput = document.getElementById("new-profile-label");
+      const activateInput = document.getElementById("new-profile-activate");
+      const cancelBtn = document.getElementById("cancel-add-profile-btn");
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const label = labelInput?.value.trim() || "";
       const envRaw = document.getElementById("new-profile-env")?.value || "";
-      const activate = Boolean(document.getElementById("new-profile-activate")?.checked);
+      const activate = Boolean(activateInput?.checked);
       const env = {};
       for (const line of envRaw.split("\n")) {
         const trimmed = line.trim();
@@ -1503,6 +1591,10 @@
           env[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
         }
       }
+      const restore = setButtonPending(submitBtn, state.lang === "vi" ? "Đang thêm…" : "Adding…");
+      if (labelInput) labelInput.disabled = true;
+      if (activateInput) activateInput.disabled = true;
+      if (cancelBtn) cancelBtn.disabled = true;
       try {
         const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles`, {
           method: "POST",
@@ -1521,13 +1613,22 @@
         await loadProfilesAndHistory(rt.id);
         showToast(`Created profile "${label}"`);
       } catch (err) {
+        restore();
+        if (labelInput) labelInput.disabled = false;
+        if (activateInput) activateInput.disabled = false;
+        if (cancelBtn) cancelBtn.disabled = false;
         showToast(err.message);
       }
     });
 
     document.getElementById("toggle-smart-sort-input")?.addEventListener("change", async (e) => {
+      const key = `smartSort:${rt.id}`;
+      if (isPending(key)) return;
+      const input = e.currentTarget;
       const profState = state.profilesByRuntime.get(rt.id) || {};
-      const nextEnabled = Boolean(e.currentTarget.checked);
+      const nextEnabled = Boolean(input.checked);
+      setPending(key);
+      renderDetail();
       try {
         const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/smart-sort`, {
           method: "PUT",
@@ -1543,7 +1644,6 @@
           const idx = state.runtimes.findIndex((r) => r.id === rt.id);
           if (idx >= 0) state.runtimes[idx] = data.runtimeView;
         }
-        renderDetail();
         if (data.switchedTo) {
           showToast(`Auto-switched to ${data.switchedTo.label}`);
         } else {
@@ -1551,12 +1651,20 @@
         }
       } catch (err) {
         showToast(err.message);
+      } finally {
+        clearPending(key);
+        if (state.selectedId === rt.id) renderDetail();
       }
     });
 
     document.getElementById("toggle-auto-switch-input")?.addEventListener("change", async (e) => {
+      const key = `autoSwitch:${rt.id}`;
+      if (isPending(key)) return;
+      const input = e.currentTarget;
       const profState = state.profilesByRuntime.get(rt.id) || {};
-      const nextEnabled = Boolean(e.currentTarget.checked);
+      const nextEnabled = Boolean(input.checked);
+      setPending(key);
+      renderDetail();
       try {
         const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/auto-switch`, {
           method: "PUT",
@@ -1572,7 +1680,6 @@
           const idx = state.runtimes.findIndex((r) => r.id === rt.id);
           if (idx >= 0) state.runtimes[idx] = data.runtimeView;
         }
-        renderDetail();
         if (data.switchedTo) {
           showToast(`Auto-switched to ${data.switchedTo.label}`);
         } else {
@@ -1580,11 +1687,25 @@
         }
       } catch (err) {
         showToast(err.message);
+      } finally {
+        clearPending(key);
+        if (state.selectedId === rt.id) renderDetail();
       }
     });
 
     async function saveProfileOrder(newOrder) {
+      const key = `reorder:${rt.id}`;
+      if (isPending(key)) return;
       const profState = state.profilesByRuntime.get(rt.id) || {};
+      const prevProfiles = Array.isArray(profState.profiles) ? [...profState.profiles] : [];
+      const byId = new Map(prevProfiles.map((p) => [p.id, p]));
+      const optimistic = newOrder.map((id) => byId.get(id)).filter(Boolean);
+      for (const p of prevProfiles) {
+        if (!newOrder.includes(p.id)) optimistic.push(p);
+      }
+      setPending(key);
+      state.profilesByRuntime.set(rt.id, { ...profState, profiles: optimistic });
+      renderDetail();
       try {
         const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles/order`, {
           method: "PUT",
@@ -1592,11 +1713,14 @@
         });
         state.profilesByRuntime.set(rt.id, {
           ...profState,
-          profiles: data.profiles || profState.profiles,
+          profiles: data.profiles || optimistic,
         });
-        renderDetail();
       } catch (err) {
+        state.profilesByRuntime.set(rt.id, { ...profState, profiles: prevProfiles });
         showToast(err.message);
+      } finally {
+        clearPending(key);
+        if (state.selectedId === rt.id) renderDetail();
       }
     }
 
@@ -1708,7 +1832,13 @@
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const profileId = form.dataset.renameForm;
-        const label = form.querySelector(".rename-input")?.value.trim() || "";
+        const input = form.querySelector(".rename-input");
+        const submitBtn = form.querySelector('button[type="submit"]');
+        const cancelBtn = form.querySelector("button[data-cancel-rename]");
+        const label = input?.value.trim() || "";
+        const restore = setButtonPending(submitBtn, state.lang === "vi" ? "Đang lưu…" : "Saving…");
+        if (input) input.disabled = true;
+        if (cancelBtn) cancelBtn.disabled = true;
         try {
           const data = await apiJSON(
             `/api/runtimes/${encodeURIComponent(rt.id)}/profiles/${encodeURIComponent(profileId)}`,
@@ -1725,6 +1855,9 @@
           await loadProfilesAndHistory(rt.id);
           showToast(label ? `Renamed to "${label}"` : "Reset profile name");
         } catch (err) {
+          restore();
+          if (input) input.disabled = false;
+          if (cancelBtn) cancelBtn.disabled = false;
           showToast(err.message);
         }
       });
@@ -1733,7 +1866,10 @@
     detailView.querySelectorAll("button[data-switch-profile]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const profileId = btn.dataset.switchProfile;
-        btn.disabled = true;
+        const key = `profile:${rt.id}:${profileId}`;
+        if (isPending(key)) return;
+        setPending(key, state.lang === "vi" ? "Đang chuyển…" : "Switching…");
+        renderDetail();
         try {
           const data = await apiJSON(
             `/api/runtimes/${encodeURIComponent(rt.id)}/profiles/${encodeURIComponent(profileId)}/switch`,
@@ -1748,7 +1884,9 @@
           showToast(`Switched ${rt.name} profile`);
         } catch (err) {
           showToast(err.message);
-          btn.disabled = false;
+        } finally {
+          clearPending(key);
+          if (state.selectedId === rt.id) renderDetail();
         }
       });
     });
@@ -1756,8 +1894,14 @@
     detailView.querySelectorAll("button[data-delete-profile]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const profileId = btn.dataset.deleteProfile;
+        const key = `profile:${rt.id}:${profileId}`;
+        if (isPending(key)) return;
         state.openMenuProfileId = null;
-        btn.disabled = true;
+        renderDetail();
+        const confirmMsg = state.lang === "vi" ? "Xoá tài khoản này khỏi vault?" : "Delete this account profile from vault?";
+        if (!window.confirm(confirmMsg)) return;
+        setPending(key, state.lang === "vi" ? "Đang xoá…" : "Deleting…");
+        renderDetail();
         try {
           const data = await apiJSON(
             `/api/runtimes/${encodeURIComponent(rt.id)}/profiles/${encodeURIComponent(profileId)}`,
@@ -1772,7 +1916,9 @@
           showToast("Deleted profile");
         } catch (err) {
           showToast(err.message);
-          btn.disabled = false;
+        } finally {
+          clearPending(key);
+          if (state.selectedId === rt.id) renderDetail();
         }
       });
     });
@@ -1790,8 +1936,11 @@
     detailView.querySelectorAll("button[data-logout-profile]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const profileId = btn.dataset.logoutProfile;
+        const key = `profile:${rt.id}:${profileId}`;
+        if (isPending(key)) return;
         state.openMenuProfileId = null;
-        btn.disabled = true;
+        setPending(key, state.lang === "vi" ? "Đang đăng xuất…" : "Signing out…");
+        renderDetail();
         try {
           const data = await apiJSON(
             `/api/runtimes/${encodeURIComponent(rt.id)}/profiles/${encodeURIComponent(profileId)}/logout`,
@@ -1806,7 +1955,9 @@
           showToast("Signed out (cleared app & vault credentials)");
         } catch (err) {
           showToast(err.message);
-          btn.disabled = false;
+        } finally {
+          clearPending(key);
+          if (state.selectedId === rt.id) renderDetail();
         }
       });
     });
@@ -1932,7 +2083,8 @@
       }
     });
 
-    document.getElementById("clear-history-btn")?.addEventListener("click", async () => {
+    document.getElementById("clear-history-btn")?.addEventListener("click", async (e) => {
+      const restore = setButtonPending(e.currentTarget, state.lang === "vi" ? "Đang xoá…" : "Clearing…");
       try {
         await apiJSON(`/api/login-history?runtime=${encodeURIComponent(rt.id)}`, {
           method: "DELETE",
@@ -1941,12 +2093,17 @@
         renderDetail();
         showToast("Cleared login history");
       } catch (err) {
+        restore();
         showToast(err.message);
       }
     });
   }
 
   async function loadProfilesAndHistory(id, refresh = false) {
+    if (refresh) {
+      state.refreshingProfiles.add(id);
+      if (state.selectedId === id && state.detailTab === "accounts") renderDetail();
+    }
     try {
       const profUrl = `/api/runtimes/${encodeURIComponent(id)}/profiles${refresh ? "?refresh=1" : ""}`;
       const [profData, histData] = await Promise.all([
@@ -1955,9 +2112,13 @@
       ]);
       state.profilesByRuntime.set(id, profData);
       state.historyByRuntime.set(id, histData.history || []);
+    } catch (err) {
+      if (refresh && err?.status !== 401) {
+        showToast(err?.message || "Failed to refresh account usage");
+      }
+    } finally {
+      if (refresh) state.refreshingProfiles.delete(id);
       if (state.selectedId === id) renderDetail();
-    } catch {
-      // Non-fatal
     }
   }
 
@@ -2127,6 +2288,10 @@
   }
 
   async function selectModel(runtime, model, reasoningLevel) {
+    const key = `model:${runtime}`;
+    if (isPending(key)) return;
+    setPending(key);
+    renderDetail();
     try {
       const data = await apiJSON("/api/selection", {
         method: "PUT",
@@ -2143,9 +2308,11 @@
           ? `Default model for ${rt?.name || runtime}: ${model}${reasoningLevel ? ` (${reasoningLevel})` : ""}`
           : `Default model for ${rt?.name || runtime}: Auto`
       );
-      renderDetail();
     } catch (err) {
       showToast(err.message);
+    } finally {
+      clearPending(key);
+      if (state.selectedId === runtime) renderDetail();
     }
   }
 
@@ -2461,14 +2628,27 @@
     }
   }
 
+  function syncModalScrollLock() {
+    const anyOpen = [
+      acpModal,
+      document.getElementById("tunnel-modal"),
+      document.getElementById("about-modal"),
+      document.getElementById("auth-modal"),
+      document.getElementById("security-modal"),
+    ].some((el) => el && !el.classList.contains("hidden"));
+    document.body.classList.toggle("modal-open", anyOpen);
+  }
+
   function openAcpModal() {
     acpForm.reset();
     acpFormError.classList.add("hidden");
     acpModal.classList.remove("hidden");
+    syncModalScrollLock();
   }
 
   function closeAcpModal() {
     acpModal.classList.add("hidden");
+    syncModalScrollLock();
   }
 
   document.getElementById("acp-modal-close").addEventListener("click", closeAcpModal);
@@ -2480,6 +2660,8 @@
   acpForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     acpFormError.classList.add("hidden");
+    const submitBtn = acpForm.querySelector('button[type="submit"]');
+    const cancelBtn = document.getElementById("acp-cancel-btn");
     const fd = new FormData(acpForm);
     const argsStr = String(fd.get("args") || "acp").trim();
     const body = {
@@ -2490,6 +2672,8 @@
       loginCommand: String(fd.get("loginCommand") || "").trim(),
       httpMcp: fd.get("httpMcp") === "on",
     };
+    const restore = setButtonPending(submitBtn, state.lang === "vi" ? "Đang thêm…" : "Adding…");
+    if (cancelBtn) cancelBtn.disabled = true;
     try {
       await apiJSON("/api/runtimes/acp", { method: "POST", body: JSON.stringify(body) });
       closeAcpModal();
@@ -2498,6 +2682,9 @@
     } catch (err) {
       acpFormError.textContent = err.message;
       acpFormError.classList.remove("hidden");
+    } finally {
+      restore();
+      if (cancelBtn) cancelBtn.disabled = false;
     }
   });
 
@@ -2599,23 +2786,47 @@
 
     tunnelHistoryWrap.querySelectorAll("button[data-use-tunnel-id]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const d = await apiJSON("/api/tunnel", {
-          method: "POST",
-          body: JSON.stringify({ tunnelId: btn.dataset.useTunnelId }),
-        });
-        if (tunnelUrlInput) tunnelUrlInput.value = d.publicUrl || "";
-        renderTunnelHistory(d.history || []);
-        showToast(isVi ? "Đã chọn lại Tunnel Token" : "Selected saved Tunnel Token");
+        const restore = setButtonPending(btn, isVi ? "Đang chọn…" : "Selecting…");
+        tunnelFormError?.classList.add("hidden");
+        try {
+          const d = await apiJSON("/api/tunnel", {
+            method: "POST",
+            body: JSON.stringify({ tunnelId: btn.dataset.useTunnelId }),
+          });
+          if (tunnelUrlInput) tunnelUrlInput.value = d.publicUrl || "";
+          renderTunnelHistory(d.history || []);
+          showToast(isVi ? "Đã chọn lại Tunnel Token" : "Selected saved Tunnel Token");
+        } catch (err) {
+          restore();
+          if (tunnelFormError) {
+            tunnelFormError.textContent = err.message;
+            tunnelFormError.classList.remove("hidden");
+          } else {
+            showToast(err.message);
+          }
+        }
       });
     });
 
     tunnelHistoryWrap.querySelectorAll("button[data-del-tunnel-id]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const d = await apiJSON("/api/tunnel", {
-          method: "POST",
-          body: JSON.stringify({ deleteTunnelId: btn.dataset.delTunnelId }),
-        });
-        renderTunnelHistory(d.history || []);
+        const restore = setButtonPending(btn, "…");
+        tunnelFormError?.classList.add("hidden");
+        try {
+          const d = await apiJSON("/api/tunnel", {
+            method: "POST",
+            body: JSON.stringify({ deleteTunnelId: btn.dataset.delTunnelId }),
+          });
+          renderTunnelHistory(d.history || []);
+        } catch (err) {
+          restore();
+          if (tunnelFormError) {
+            tunnelFormError.textContent = err.message;
+            tunnelFormError.classList.remove("hidden");
+          } else {
+            showToast(err.message);
+          }
+        }
       });
     });
   }
@@ -2641,11 +2852,13 @@
       renderTunnelHistory(d.history || []);
     }).catch(() => {});
     tunnelModal.classList.remove("hidden");
+    syncModalScrollLock();
     tunnelTokenInput?.focus();
   }
 
   function closeTunnelModal() {
     tunnelModal?.classList.add("hidden");
+    syncModalScrollLock();
   }
 
   document.getElementById("tunnel-modal-close")?.addEventListener("click", closeTunnelModal);
@@ -2657,8 +2870,12 @@
   tunnelForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     tunnelFormError?.classList.add("hidden");
+    const saveBtn = document.getElementById("tunnel-save-btn");
+    const cancelBtn = document.getElementById("tunnel-cancel-btn");
     const tok = (tunnelTokenInput?.value || "").trim();
     const pubUrl = (tunnelUrlInput?.value || "").trim();
+    const restore = setButtonPending(saveBtn, state.lang === "vi" ? "Đang lưu…" : "Saving…");
+    if (cancelBtn) cancelBtn.disabled = true;
     try {
       await apiJSON("/api/tunnel", {
         method: "POST",
@@ -2675,6 +2892,9 @@
         tunnelFormError.textContent = err.message;
         tunnelFormError.classList.remove("hidden");
       }
+    } finally {
+      restore();
+      if (cancelBtn) cancelBtn.disabled = false;
     }
   });
 
@@ -2717,10 +2937,12 @@
       }
     }).catch(() => {});
     aboutModal.classList.remove("hidden");
+    syncModalScrollLock();
   }
 
   function closeAboutModal() {
     aboutModal?.classList.add("hidden");
+    syncModalScrollLock();
   }
 
   document.getElementById("header-about-btn")?.addEventListener("click", () => {
@@ -2816,7 +3038,7 @@
     listView.classList.add("hidden");
     detailView.classList.remove("hidden");
     renderDetail();
-    loadProfilesAndHistory(initialNav.id, true);
+    loadProfilesAndHistory(initialNav.id, false);
   }
 
   const authModal = document.getElementById("auth-modal");
@@ -2844,6 +3066,7 @@
     if (!authModal) return;
     applyAuthModalFields();
     authModal.classList.remove("hidden");
+    syncModalScrollLock();
     if (authFormError) {
       if (errMsg) {
         authFormError.textContent = errMsg;
@@ -2863,6 +3086,7 @@
   function hideAuthModal() {
     if (!authModal) return;
     authModal.classList.add("hidden");
+    syncModalScrollLock();
     if (authFormError) {
       authFormError.textContent = "";
       authFormError.classList.add("hidden");
@@ -3005,6 +3229,7 @@
     if (securityPwInput) securityPwInput.value = "";
     if (securityTotpCodeInput) securityTotpCodeInput.value = "";
     securityModal?.classList.remove("hidden");
+    syncModalScrollLock();
     try {
       const data = await apiJSON("/api/auth/settings");
       renderSecuritySettings(data);
@@ -3017,9 +3242,15 @@
     closeHeaderMoreMenu();
     openSecurityModal();
   });
-  securityModalClose?.addEventListener("click", () => securityModal?.classList.add("hidden"));
+  securityModalClose?.addEventListener("click", () => {
+    securityModal?.classList.add("hidden");
+    syncModalScrollLock();
+  });
   securityModal?.addEventListener("click", (e) => {
-    if (e.target === securityModal) securityModal.classList.add("hidden");
+    if (e.target === securityModal) {
+      securityModal.classList.add("hidden");
+      syncModalScrollLock();
+    }
   });
 
   securityPwSaveBtn?.addEventListener("click", async () => {
@@ -3029,6 +3260,9 @@
       setSecurityError(state.lang === "vi" ? "Mật khẩu phải có ít nhất 4 ký tự." : "Password must be at least 4 characters.");
       return;
     }
+    const restore = setButtonPending(securityPwSaveBtn, state.lang === "vi" ? "Đang lưu…" : "Saving…");
+    if (securityPwInput) securityPwInput.disabled = true;
+    if (securityPwRemoveBtn) securityPwRemoveBtn.disabled = true;
     try {
       const data = await apiJSON("/api/auth/settings", {
         method: "PUT",
@@ -3039,11 +3273,17 @@
       showToast(state.lang === "vi" ? "Đã bật mật khẩu từ xa" : "Remote password saved");
     } catch (err) {
       setSecurityError(err.message);
+    } finally {
+      restore();
+      if (securityPwInput) securityPwInput.disabled = false;
+      if (securityPwRemoveBtn) securityPwRemoveBtn.disabled = false;
     }
   });
 
   securityPwRemoveBtn?.addEventListener("click", async () => {
     setSecurityError("");
+    const restore = setButtonPending(securityPwRemoveBtn, state.lang === "vi" ? "Đang tắt…" : "Disabling…");
+    if (securityPwSaveBtn) securityPwSaveBtn.disabled = true;
     try {
       const data = await apiJSON("/api/auth/settings", {
         method: "PUT",
@@ -3053,11 +3293,15 @@
       showToast(state.lang === "vi" ? "Đã tắt mật khẩu từ xa" : "Remote password disabled");
     } catch (err) {
       setSecurityError(err.message);
+    } finally {
+      restore();
+      if (securityPwSaveBtn) securityPwSaveBtn.disabled = false;
     }
   });
 
   securityTotpSetupBtn?.addEventListener("click", async () => {
     setSecurityError("");
+    const restore = setButtonPending(securityTotpSetupBtn, state.lang === "vi" ? "Đang tạo…" : "Setting up…");
     try {
       const data = await apiJSON("/api/auth/totp/setup", { method: "POST" });
       pendingTotpSecret = data.secret || "";
@@ -3070,6 +3314,8 @@
       securityTotpCodeInput?.focus();
     } catch (err) {
       setSecurityError(err.message);
+    } finally {
+      restore();
     }
   });
 
@@ -3086,6 +3332,8 @@
       setSecurityError(state.lang === "vi" ? "Nhập đủ 6 số từ ứng dụng Authenticator." : "Enter the 6-digit code from your Authenticator app.");
       return;
     }
+    const restore = setButtonPending(securityTotpVerifyBtn, state.lang === "vi" ? "Đang xác nhận…" : "Verifying…");
+    if (securityTotpCodeInput) securityTotpCodeInput.disabled = true;
     try {
       const data = await apiJSON("/api/auth/settings", {
         method: "PUT",
@@ -3100,11 +3348,16 @@
       showToast(state.lang === "vi" ? "Đã bật Authenticator (TOTP)" : "Authenticator (TOTP) enabled");
     } catch (err) {
       setSecurityError(err.message);
+    } finally {
+      restore();
+      if (securityTotpCodeInput) securityTotpCodeInput.disabled = false;
     }
   });
 
   securityTotpDisableBtn?.addEventListener("click", async () => {
     setSecurityError("");
+    const restore = setButtonPending(securityTotpDisableBtn, state.lang === "vi" ? "Đang tắt…" : "Disabling…");
+    if (securityTotpSetupBtn) securityTotpSetupBtn.disabled = true;
     try {
       const data = await apiJSON("/api/auth/settings", {
         method: "PUT",
@@ -3114,10 +3367,13 @@
       showToast(state.lang === "vi" ? "Đã tắt Authenticator" : "Authenticator disabled");
     } catch (err) {
       setSecurityError(err.message);
+    } finally {
+      restore();
+      if (securityTotpSetupBtn) securityTotpSetupBtn.disabled = false;
     }
   });
 
-  // Poll fresh status & token usage on initial page load / reload; subsequent UI interactions reuse cache.
+  // Load cached runtime status immediately on open; use Refresh / Recheck for forced re-probes.
   syncAuthStatus();
-  loadRuntimes(true);
+  loadRuntimes(false);
 })();

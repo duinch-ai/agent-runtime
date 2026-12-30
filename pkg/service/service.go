@@ -60,16 +60,38 @@ type registeredBridge struct {
 	handlers types.HttpBridgeHandlers
 }
 
-const modelsCacheTTL = 24 * time.Hour
+const (
+	modelsCacheTTL   = 24 * time.Hour
+	authCacheTTL     = 60 * time.Second
+	autoScanCooldown = 10 * time.Second
+)
 
 type cachedLimits struct {
 	limits  []types.AgentUsageLimit
 	checked time.Time
 }
 
+type cachedAuth struct {
+	auth    types.AgentRuntimeAuth
+	checked time.Time
+}
+
 type cachedModels struct {
 	Models    []types.AgentModel `json:"models"`
 	CheckedAt time.Time          `json:"checkedAt"`
+}
+
+type statusFlightCall struct {
+	done    chan struct{}
+	recheck bool
+	val     types.AgentRuntimeStatus
+	err     error
+}
+
+type modelsFlightCall struct {
+	done chan struct{}
+	val  []types.AgentModel
+	err  error
 }
 
 // AgentRuntimeService is the main entry point for managing local coding-agent CLIs.
@@ -86,7 +108,12 @@ type AgentRuntimeService struct {
 	bridges      map[string]registeredBridge
 	modelsCache  map[types.AgentRuntimeID]cachedModels
 	limitsCache  map[types.AgentRuntimeID]cachedLimits
-	authCache    map[types.AgentRuntimeID]types.AgentRuntimeAuthStatus
+	authCache    map[types.AgentRuntimeID]cachedAuth
+	versionCache map[string]string
+	lastScanAt   map[types.AgentRuntimeID]time.Time
+	statusFlight map[types.AgentRuntimeID]*statusFlightCall
+	modelsFlight map[string]*modelsFlightCall
+	agyMissingMu sync.Mutex
 }
 
 func NewAgentRuntimeService(cfg types.AgentHostConfig, externalBridgeURL func() string) *AgentRuntimeService {
@@ -104,7 +131,11 @@ func NewAgentRuntimeService(cfg types.AgentHostConfig, externalBridgeURL func() 
 		bridges:           make(map[string]registeredBridge),
 		modelsCache:       make(map[types.AgentRuntimeID]cachedModels),
 		limitsCache:       make(map[types.AgentRuntimeID]cachedLimits),
-		authCache:         make(map[types.AgentRuntimeID]types.AgentRuntimeAuthStatus),
+		authCache:         make(map[types.AgentRuntimeID]cachedAuth),
+		versionCache:      make(map[string]string),
+		lastScanAt:        make(map[types.AgentRuntimeID]time.Time),
+		statusFlight:      make(map[types.AgentRuntimeID]*statusFlightCall),
+		modelsFlight:      make(map[string]*modelsFlightCall),
 	}
 }
 
@@ -116,22 +147,35 @@ func (s *AgentRuntimeService) Init() error {
 		return err
 	}
 	s.loadModelsCache()
-	if s.shouldAutoScanHost() {
-		s.Profiles.AutoScanAll()
-	}
 	_ = s.Profiles.SortAllOptimal()
 	process.RecoverAgentProcesses(filepath.Join(s.root, "processes"))
 	process.RecoverAgentDirectories(filepath.Join(s.root, "sessions"))
 	process.RecoverAgentDirectories(filepath.Join(s.root, "probes"))
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.externalBridgeURL == nil && s.bridgeServer == nil {
 		srv, err := bridge.CreateLoopbackMcpBridge(s.HandleBridgeRequest, "/mcp")
 		if err != nil {
+			s.mu.Unlock()
 			return err
 		}
 		s.bridgeServer = srv
+	}
+	s.mu.Unlock()
+
+	if s.shouldAutoScanHost() {
+		go func() {
+			s.Profiles.AutoScanAll()
+			now := time.Now()
+			s.mu.Lock()
+			for _, rt := range types.BuiltInRuntimeIDs {
+				if discovery.SupportsHostVault(rt) {
+					s.lastScanAt[rt] = now
+				}
+			}
+			s.mu.Unlock()
+			_ = s.Profiles.SortAllOptimal()
+		}()
 	}
 	return nil
 }
@@ -160,6 +204,33 @@ func (s *AgentRuntimeService) ListRuntimes(ctx context.Context, recheck bool) ([
 }
 
 func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeID, recheck bool) (types.AgentRuntimeStatus, error) {
+	s.mu.Lock()
+	if inflight, ok := s.statusFlight[id]; ok && (!recheck || inflight.recheck) {
+		s.mu.Unlock()
+		select {
+		case <-inflight.done:
+			return inflight.val, inflight.err
+		case <-ctx.Done():
+			return types.AgentRuntimeStatus{}, ctx.Err()
+		}
+	}
+	call := &statusFlightCall{done: make(chan struct{}), recheck: recheck}
+	s.statusFlight[id] = call
+	s.mu.Unlock()
+
+	val, err := s.statusUncached(ctx, id, recheck)
+	call.val = val
+	call.err = err
+	s.mu.Lock()
+	if s.statusFlight[id] == call {
+		delete(s.statusFlight, id)
+	}
+	s.mu.Unlock()
+	close(call.done)
+	return val, err
+}
+
+func (s *AgentRuntimeService) statusUncached(ctx context.Context, id types.AgentRuntimeID, recheck bool) (types.AgentRuntimeStatus, error) {
 	def, err := discovery.MustAgentRuntimeDefinition(id)
 	if err != nil {
 		return types.AgentRuntimeStatus{}, err
@@ -171,7 +242,19 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 	}
 	prevActiveID := s.Profiles.ActiveProfileID(id)
 	if s.shouldAutoScanHost() {
-		s.Profiles.AutoScanAndLink(id)
+		shouldScan := recheck
+		if !shouldScan {
+			s.mu.Lock()
+			last := s.lastScanAt[id]
+			s.mu.Unlock()
+			shouldScan = last.IsZero() || time.Since(last) >= autoScanCooldown
+		}
+		if shouldScan {
+			s.Profiles.AutoScanAndLink(id)
+			s.mu.Lock()
+			s.lastScanAt[id] = time.Now()
+			s.mu.Unlock()
+		}
 	}
 	activeProf := s.Profiles.ActiveProfile(id)
 	activeProfID := ""
@@ -212,6 +295,7 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 	probeCtx, cancel := context.WithTimeout(ctx, discovery.ProbeTimeout)
 	defer cancel()
 
+	verCacheKey := bin.RealPath + ":" + bin.Signature
 	var version string
 	var auth types.AgentRuntimeAuth
 	var agyLimits []types.AgentUsageLimit
@@ -220,21 +304,31 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		version, _ = discovery.ProbeVersion(probeCtx, bin.Path, id, env)
+		s.mu.Lock()
+		cachedVer, ok := s.versionCache[verCacheKey]
+		s.mu.Unlock()
+		if ok && cachedVer != "" {
+			version = cachedVer
+			return
+		}
+		v, _ := discovery.ProbeVersion(probeCtx, bin.Path, id, env)
+		version = v
+		if v != "" {
+			s.mu.Lock()
+			s.versionCache[verCacheKey] = v
+			s.mu.Unlock()
+		}
 	}()
 	go func() {
 		defer wg.Done()
+		s.mu.Lock()
+		cachedA, hasAuth := s.authCache[id]
+		cachedLim, hasLim := s.limitsCache[id]
+		s.mu.Unlock()
+
 		if id == types.RuntimeAntigravity {
-			s.mu.Lock()
-			cachedAuth, hasAuth := s.authCache[id]
-			cachedLim, hasLim := s.limitsCache[id]
-			s.mu.Unlock()
-			if !recheck && hasAuth && hasLim {
-				billing := types.BillingUnknown
-				if cachedAuth == types.AuthSignedIn {
-					billing = types.BillingSubscription
-				}
-				auth = types.AgentRuntimeAuth{Status: cachedAuth, Billing: billing}
+			if !recheck && hasAuth && hasLim && time.Since(cachedA.checked) < authCacheTTL {
+				auth = cachedA.auth
 				agyLimits = cachedLim.limits
 				agyProbed = true
 				return
@@ -243,13 +337,23 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 			agyProbed = true
 			s.mu.Lock()
 			if auth.Status != types.AuthUnknown {
-				s.authCache[id] = auth.Status
+				s.authCache[id] = cachedAuth{auth: auth, checked: time.Now()}
 			}
 			s.limitsCache[id] = cachedLimits{limits: agyLimits, checked: time.Now()}
 			s.mu.Unlock()
 			return
 		}
+
+		if !recheck && hasAuth && time.Since(cachedA.checked) < authCacheTTL {
+			auth = cachedA.auth
+			return
+		}
 		auth = discovery.ProbeAuth(probeCtx, bin.Path, id, env)
+		if auth.Status != types.AuthUnknown {
+			s.mu.Lock()
+			s.authCache[id] = cachedAuth{auth: auth, checked: time.Now()}
+			s.mu.Unlock()
+		}
 	}()
 	wg.Wait()
 
@@ -264,12 +368,14 @@ func (s *AgentRuntimeService) Status(ctx context.Context, id types.AgentRuntimeI
 	if auth.Status == types.AuthUnknown {
 		s.mu.Lock()
 		if cached, ok := s.authCache[id]; ok {
-			auth.Status = cached
+			auth = cached.auth
 		}
 		s.mu.Unlock()
 	}
 	if id == types.RuntimeAntigravity && auth.Account == "" {
-		if hc := discovery.HostCredentialInfo(id, s.Profiles.HomeDir); hc.Account != "" {
+		if activeProf != nil && activeProf.Account != "" {
+			auth.Account = activeProf.Account
+		} else if hc := discovery.HostCredentialInfo(id, s.Profiles.HomeDir); hc.Account != "" {
 			auth.Account = hc.Account
 		}
 	}
@@ -330,7 +436,7 @@ func (s *AgentRuntimeService) ProbeAllProfileLimits(ctx context.Context, id type
 		s.probeSingleProfileLimits(probeCtx, id, bin.Path, activeID, s.Profiles.ActiveProfile(id), env)
 
 		// For any signed-in Antigravity profile that has a vault snapshot but no cached limits yet,
-		// probe it once sequentially and immediately restore the active profile's keychain.
+		// probe them in the background so opening the Accounts tab is not blocked by sequential keychain swaps.
 		activeProf := s.Profiles.ActiveProfile(id)
 		var missing []types.AgentLoginProfile
 		for _, p := range profiles {
@@ -339,15 +445,25 @@ func (s *AgentRuntimeService) ProbeAllProfileLimits(ctx context.Context, id type
 			}
 		}
 		if len(missing) > 0 && activeProf != nil && activeProf.HasSnapshot && activeProf.SnapshotDir != "" {
-			for _, p := range missing {
-				if err := discovery.LinkProfileToHost(id, p.SnapshotDir, s.Profiles.HomeDir); err == nil {
-					pEnv := s.buildEnv(id, bin.Path)
-					mCtx, mCancel := context.WithTimeout(ctx, discovery.ProbeTimeout)
-					s.probeSingleProfileLimits(mCtx, id, bin.Path, p.ID, &p, pEnv)
-					mCancel()
-				}
+			if s.agyMissingMu.TryLock() {
+				binPath := bin.Path
+				activeSnap := activeProf.SnapshotDir
+				go func(list []types.AgentLoginProfile) {
+					defer s.agyMissingMu.Unlock()
+					for _, p := range list {
+						if err := discovery.LinkProfileToHost(id, p.SnapshotDir, s.Profiles.HomeDir); err == nil {
+							pEnv := s.buildEnv(id, binPath)
+							mCtx, mCancel := context.WithTimeout(context.Background(), discovery.ProbeTimeout)
+							s.probeSingleProfileLimits(mCtx, id, binPath, p.ID, &p, pEnv)
+							mCancel()
+						}
+					}
+					_ = discovery.LinkProfileToHost(id, activeSnap, s.Profiles.HomeDir)
+					if s.Profiles.SmartSortEnabled(id) {
+						_ = s.Profiles.SortOptimal(id)
+					}
+				}(missing)
 			}
-			_ = discovery.LinkProfileToHost(id, activeProf.SnapshotDir, s.Profiles.HomeDir)
 		}
 
 		if s.Profiles.SmartSortEnabled(id) {
@@ -495,48 +611,85 @@ func (s *AgentRuntimeService) GetModels(ctx context.Context, runtimeID types.Age
 
 	var all []types.AgentModel
 	for _, id := range ids {
-		s.mu.Lock()
-		cached, ok := s.modelsCache[id]
-		s.mu.Unlock()
-		if !recheck && ok && len(cached.Models) > 0 && time.Since(cached.CheckedAt) < modelsCacheTTL {
-			all = append(all, cached.Models...)
-			continue
-		}
-		bin, err := discovery.ResolveBinary(id, s.Settings.Get(id).BinaryPath, false)
-		if err != nil || bin == nil {
-			continue
-		}
-		env := s.buildEnv(id, bin.Path)
-		folder, err := discovery.CreatePrivateFolder(filepath.Join(s.root, "probes"), string(id))
+		models, err := s.getModelsForRuntime(ctx, id, recheck)
 		if err != nil {
 			return nil, err
 		}
-		probed, err := discovery.ProbeModels(ctx, bin.Path, id, env, folder.Path, s.Host)
-		_ = folder.Remove()
-		if err != nil {
-			return nil, err
-		}
-		s.mu.Lock()
-		s.modelsCache[id] = cachedModels{
-			Models:    probed.Models,
-			CheckedAt: time.Now().UTC(),
-		}
-		s.saveModelsCacheLocked()
-		var inferredAuth types.AgentRuntimeAuthStatus
-		if probed.SignedOut {
-			s.authCache[id] = types.AuthSignedOut
-			inferredAuth = types.AuthSignedOut
-		} else if len(probed.Models) > 0 {
-			s.authCache[id] = types.AuthSignedIn
-			inferredAuth = types.AuthSignedIn
-		}
-		s.mu.Unlock()
-		if inferredAuth != "" {
-			s.Profiles.SyncAuth(id, s.Profiles.ActiveProfileID(id), types.AgentRuntimeAuth{Status: inferredAuth})
-		}
-		all = append(all, probed.Models...)
+		all = append(all, models...)
 	}
 	return all, nil
+}
+
+func (s *AgentRuntimeService) getModelsForRuntime(ctx context.Context, id types.AgentRuntimeID, recheck bool) ([]types.AgentModel, error) {
+	s.mu.Lock()
+	cached, ok := s.modelsCache[id]
+	if !recheck && ok && len(cached.Models) > 0 && time.Since(cached.CheckedAt) < modelsCacheTTL {
+		out := append([]types.AgentModel(nil), cached.Models...)
+		s.mu.Unlock()
+		return out, nil
+	}
+	key := fmt.Sprintf("%s:%t", id, recheck)
+	if inflight, exists := s.modelsFlight[key]; exists {
+		s.mu.Unlock()
+		select {
+		case <-inflight.done:
+			return inflight.val, inflight.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &modelsFlightCall{done: make(chan struct{})}
+	s.modelsFlight[key] = call
+	s.mu.Unlock()
+
+	val, err := s.probeModelsForRuntime(ctx, id)
+	call.val = val
+	call.err = err
+	s.mu.Lock()
+	if s.modelsFlight[key] == call {
+		delete(s.modelsFlight, key)
+	}
+	s.mu.Unlock()
+	close(call.done)
+	return val, err
+}
+
+func (s *AgentRuntimeService) probeModelsForRuntime(ctx context.Context, id types.AgentRuntimeID) ([]types.AgentModel, error) {
+	bin, err := discovery.ResolveBinary(id, s.Settings.Get(id).BinaryPath, false)
+	if err != nil || bin == nil {
+		return nil, nil
+	}
+	env := s.buildEnv(id, bin.Path)
+	folder, err := discovery.CreatePrivateFolder(filepath.Join(s.root, "probes"), string(id))
+	if err != nil {
+		return nil, err
+	}
+	probed, err := discovery.ProbeModels(ctx, bin.Path, id, env, folder.Path, s.Host)
+	_ = folder.Remove()
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.modelsCache[id] = cachedModels{
+		Models:    probed.Models,
+		CheckedAt: time.Now().UTC(),
+	}
+	s.saveModelsCacheLocked()
+	var inferredAuth types.AgentRuntimeAuthStatus
+	if probed.SignedOut {
+		s.authCache[id] = cachedAuth{auth: types.AgentRuntimeAuth{Status: types.AuthSignedOut, Billing: types.BillingUnknown}, checked: time.Now()}
+		inferredAuth = types.AuthSignedOut
+	} else if len(probed.Models) > 0 {
+		prev := s.authCache[id].auth
+		prev.Status = types.AuthSignedIn
+		s.authCache[id] = cachedAuth{auth: prev, checked: time.Now()}
+		inferredAuth = types.AuthSignedIn
+	}
+	s.mu.Unlock()
+	if inferredAuth != "" {
+		s.Profiles.SyncAuth(id, s.Profiles.ActiveProfileID(id), types.AgentRuntimeAuth{Status: inferredAuth})
+	}
+	return probed.Models, nil
 }
 
 func (s *AgentRuntimeService) loadModelsCache() {
@@ -1031,6 +1184,7 @@ func (s *AgentRuntimeService) invalidateRuntimeCaches(rt types.AgentRuntimeID) {
 	s.saveModelsCacheLocked()
 	delete(s.limitsCache, rt)
 	delete(s.authCache, rt)
+	delete(s.lastScanAt, rt)
 	s.mu.Unlock()
 }
 
