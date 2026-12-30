@@ -321,11 +321,31 @@
   const toastEl = document.getElementById("toast");
 
   let toastTimer = null;
-  function showToast(msg) {
-    toastEl.textContent = msg;
-    toastEl.classList.remove("hidden");
+  function inferToastTone(msg) {
+    const s = String(msg || "").toLowerCase();
+    if (/fail|error|invalid|unauthoriz|unable|cannot|lỗi|không thể|thất bại|legacy|incompatible|hết hạn|từ chối/.test(s)) {
+      return "error";
+    }
+    if (/saved|enabled|copied|switched|updated|rechecked|created|đã lưu|đã bật|đã copy|đã sao chép|đã chuyển|đã mới nhất|đã tải/.test(s)) {
+      return "success";
+    }
+    return "info";
+  }
+  function hideToast() {
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2600);
+    toastEl.classList.remove("show");
+  }
+  toastEl?.addEventListener("click", hideToast);
+  function showToast(msg, tone) {
+    if (!toastEl || !msg) return;
+    const resolvedTone = tone || inferToastTone(msg);
+    toastEl.classList.remove("hidden", "toast-info", "toast-success", "toast-error");
+    toastEl.classList.add(`toast-${resolvedTone}`);
+    toastEl.innerHTML = `<span class="toast-dot" aria-hidden="true"></span><span class="toast-text">${esc(msg)}</span>`;
+    requestAnimationFrame(() => toastEl.classList.add("show"));
+    clearTimeout(toastTimer);
+    const duration = resolvedTone === "error" ? 4200 : 2600;
+    toastTimer = setTimeout(hideToast, duration);
   }
 
   function esc(str) {
