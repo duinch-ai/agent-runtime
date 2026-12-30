@@ -556,6 +556,10 @@
     };
   }
 
+  function isSplitViewport() {
+    return typeof window !== "undefined" && window.matchMedia && window.matchMedia("(min-width: 768px)").matches;
+  }
+
   function isDesktopViewport() {
     return typeof window !== "undefined" && window.matchMedia && window.matchMedia("(min-width: 1024px)").matches;
   }
@@ -919,7 +923,7 @@
     writeNavHash(id, state.detailTab);
     document.getElementById("settings-view")?.classList.add("hidden");
     document.getElementById("sidebar-settings-btn")?.classList.remove("active");
-    if (isDesktopViewport()) {
+    if (isSplitViewport()) {
       listView.classList.remove("hidden");
     } else {
       listView.classList.add("hidden");
@@ -2863,7 +2867,7 @@
             seenIds.add(payload.id);
             upsertRuntimeOrdered(payload);
             const settingsOpen = !document.getElementById("settings-view")?.classList.contains("hidden");
-            if (isDesktopViewport() && !state.selectedId && !settingsOpen && payload.installed) {
+            if (isSplitViewport() && !state.selectedId && !settingsOpen && payload.installed) {
               openDetail(payload.id, "accounts");
             } else {
               renderList();
@@ -2891,7 +2895,7 @@
         state.loadingRuntimes = false;
         refreshBtn.classList.remove("spinning");
         const settingsOpen = !document.getElementById("settings-view")?.classList.contains("hidden");
-        if (isDesktopViewport() && !state.selectedId && !settingsOpen && state.runtimes.length > 0) {
+        if (isSplitViewport() && !state.selectedId && !settingsOpen && state.runtimes.length > 0) {
           const firstRt = state.runtimes.find((r) => r.installed) || state.runtimes[0];
           openDetail(firstRt.id, "accounts");
         } else {
@@ -3231,7 +3235,7 @@
     applyStaticI18n();
     tunnelFormError?.classList.add("hidden");
 
-    if (isDesktopViewport()) {
+    if (isSplitViewport()) {
       listView.classList.remove("hidden");
     } else {
       listView.classList.add("hidden");
@@ -3269,7 +3273,7 @@
     if (!settingsView || settingsView.classList.contains("hidden")) return;
     settingsView.classList.add("hidden");
     document.getElementById("sidebar-settings-btn")?.classList.remove("active");
-    if (isDesktopViewport() && state.runtimes.length > 0) {
+    if (isSplitViewport() && state.runtimes.length > 0) {
       const firstRt = state.runtimes.find((r) => r.installed) || state.runtimes[0];
       openDetail(firstRt.id, "accounts");
       return;
@@ -3463,7 +3467,11 @@
     state.selectedId = initialNav.id;
     state.detailTab = initialNav.tab || "overview";
     state.loadingRuntimes = true;
-    listView.classList.add("hidden");
+    if (isSplitViewport()) {
+      listView.classList.remove("hidden");
+    } else {
+      listView.classList.add("hidden");
+    }
     detailView.classList.remove("hidden");
     renderDetail();
     loadProfilesAndHistory(initialNav.id, false);
@@ -3598,12 +3606,13 @@
     showAuthModal();
   });
 
-  // Sync Split-View <-> Mobile 1-screen layout when resizing across 1024px.
+  // Sync Split-View (>=768px) <-> Mobile 1-screen (<=767px) and Accounts Table (>=1024px) on resize.
   if (typeof window !== "undefined" && window.matchMedia) {
+    const splitMQ = window.matchMedia("(min-width: 768px)");
     const desktopMQ = window.matchMedia("(min-width: 1024px)");
-    const onDesktopChange = () => {
+    const onLayoutChange = () => {
       const settingsOpen = !settingsView?.classList.contains("hidden");
-      if (desktopMQ.matches) {
+      if (splitMQ.matches) {
         listView.classList.remove("hidden");
         if (!state.selectedId && !settingsOpen && state.runtimes.length > 0) {
           const firstRt = state.runtimes.find((r) => r.installed) || state.runtimes[0];
@@ -3620,10 +3629,9 @@
       renderList();
       if (state.selectedId) renderDetail();
     };
-    if (desktopMQ.addEventListener) {
-      desktopMQ.addEventListener("change", onDesktopChange);
-    } else if (desktopMQ.addListener) {
-      desktopMQ.addListener(onDesktopChange);
+    for (const mq of [splitMQ, desktopMQ]) {
+      if (mq.addEventListener) mq.addEventListener("change", onLayoutChange);
+      else if (mq.addListener) mq.addListener(onLayoutChange);
     }
   }
 

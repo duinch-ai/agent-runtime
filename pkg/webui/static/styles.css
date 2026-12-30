@@ -2277,14 +2277,14 @@ body.embed .shell {
   display: none;
 }
 
-/* Desktop Split-View Master-Detail (>= 1024px): Native macOS sidebar + live detail workspace */
-@media (min-width: 1024px) {
+/* Split-View Master-Detail (>= 768px): Native macOS & Tablet sidebar + live detail workspace */
+@media (min-width: 768px) {
   .shell {
     max-width: 100%;
     min-height: 100dvh;
     padding: 0;
     display: grid;
-    grid-template-columns: 272px minmax(0, 1fr);
+    grid-template-columns: 240px minmax(0, 1fr);
     align-items: start;
   }
 
@@ -2722,8 +2722,8 @@ body.embed .shell {
   }
 }
 
-/* Desktop Detail Header & Overview/Models Surface Discipline (>= 1024px) */
-@media (min-width: 1024px) {
+/* Desktop/Tablet Split-View Detail Header & Overview/Models Surface Discipline (>= 768px) */
+@media (min-width: 768px) {
   .detail-topbar {
     display: flex;
     align-items: center;
@@ -2790,7 +2790,13 @@ body.embed .shell {
   }
 }
 
-/* Native Mobile & Tablet App Experience (<= 1023px, OLED Dark + iOS/Dribbble-inspired) */
+@media (min-width: 1024px) {
+  .shell {
+    grid-template-columns: 272px minmax(0, 1fr);
+  }
+}
+
+/* Native Mobile App Experience (<= 767px, OLED Dark + Bento Telemetry Cards) */
 @keyframes sheet-up {
   from {
     transform: translateY(28px);
@@ -2802,7 +2808,7 @@ body.embed .shell {
   }
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 767px) {
   :root {
     --bg: #0b0b0e;
     --surface: #16161a;
@@ -3808,14 +3814,14 @@ body.embed .shell {
   outline-offset: 2px;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 767px) {
   .settings-page-body {
     padding: 4px 0 calc(28px + env(safe-area-inset-bottom, 0px));
   }
 }
 
-/* Tablet Bento 2-column grid (640px - 1023px) */
-@media (min-width: 640px) and (max-width: 1023px) {
+/* Wide Phone / Small Tablet Bento 2-column grid (600px - 767px) */
+@media (min-width: 600px) and (max-width: 767px) {
   #runtime-card.card {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
