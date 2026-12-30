@@ -2354,13 +2354,21 @@ body.embed .shell {
     border-color: transparent;
   }
 
-  #list-view .runtime-row.is-selected {
-    background: rgba(255, 255, 255, 0.085);
-    border-color: rgba(255, 255, 255, 0.11);
+  #list-view .runtime-row.is-selected:not(.footer-row):not(.scanning-row) {
+    background: rgba(59, 130, 246, 0.14);
+    border-color: rgba(59, 130, 246, 0.32);
   }
 
-  #list-view .runtime-row.is-selected:hover {
-    background: rgba(255, 255, 255, 0.1);
+  #list-view .runtime-row.is-selected:not(.footer-row):not(.scanning-row):hover {
+    background: rgba(59, 130, 246, 0.18);
+  }
+
+  #list-view .runtime-row.is-selected .row-title {
+    color: #ffffff;
+  }
+
+  #list-view .runtime-row.is-selected .sidebar-pct {
+    color: #dbeafe;
   }
 
   #list-view .runtime-row .brand-icon {
@@ -2456,9 +2464,9 @@ body.embed .shell {
   }
 
   .sidebar-footer-btn.active {
-    background: rgba(255, 255, 255, 0.085);
-    border-color: rgba(255, 255, 255, 0.11);
-    color: var(--text);
+    background: rgba(59, 130, 246, 0.14);
+    border-color: rgba(59, 130, 246, 0.32);
+    color: #ffffff;
   }
 
   .sidebar-footer-lead {

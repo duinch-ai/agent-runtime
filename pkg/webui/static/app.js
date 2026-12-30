@@ -714,18 +714,18 @@
     if (hasDiagnostic(rt, "signed-out") || rt.auth?.status === "signed-out") {
       return { tone: "warn", label: isVi ? "Chưa đăng nhập" : "Signed out" };
     }
-    const activeLimits = (rt.limits || []).filter((l) => !isLimitUnavailable(l));
-    if (!activeLimits.length) {
-      return { tone: "idle", label: isVi ? "Không giới hạn" : "Unlimited" };
+    const primaryLimits = (rt.limits || []).filter((l) => !isLimitUnavailable(l)).slice(0, 2);
+    if (!primaryLimits.length) {
+      return { tone: "idle", label: isVi ? "Không giới hạn" : "Unlimited", maxPct: null };
     }
-    const maxPct = Math.max(...activeLimits.map((l) => limitPct(l)));
+    const maxPct = Math.max(...primaryLimits.map((l) => limitPct(l)));
     if (maxPct >= 95) {
-      return { tone: "crit", label: isVi ? "Hết hạn mức" : "Limit reached" };
+      return { tone: "crit", label: isVi ? "Hết hạn mức" : "Limit reached", maxPct };
     }
     if (maxPct >= 75) {
-      return { tone: "warn", label: isVi ? "Sắp đầy" : "Near limit" };
+      return { tone: "warn", label: isVi ? "Sắp đầy" : "Near limit", maxPct };
     }
-    return { tone: "ok", label: isVi ? "Sẵn sàng" : "Ready" };
+    return { tone: "ok", label: isVi ? "Sẵn sàng" : "Ready", maxPct };
   }
 
   function renderHealthPill(rt) {
@@ -757,9 +757,8 @@
             <span class="slider"></span>
           </label>`
         : "";
-      const primaryLimit = isSignedIn && (rt.limits || []).length ? rt.limits[0] : null;
-      const primaryPct = primaryLimit && !isLimitUnavailable(primaryLimit) ? limitPct(primaryLimit) : null;
       const health = runtimeHealthInfo(rt);
+      const primaryPct = health.maxPct != null ? health.maxPct : null;
       const dotTone = health.tone === "crit" ? "crit" : health.tone === "warn" ? "warn" : "ok";
       const isSelectedRow = state.selectedId === rt.id;
       const profCount = Math.max(Number(rt.profilesCount || 0), (rt.profiles || []).length, isSignedIn ? 1 : 0);
