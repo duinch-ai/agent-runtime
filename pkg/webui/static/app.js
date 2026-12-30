@@ -199,8 +199,36 @@
     if (authSubmit && !authSubmit.disabled) {
       authSubmit.textContent = state.lang === "vi" ? "Đăng nhập" : "Sign in";
     }
-    const secBtn = document.getElementById("header-security-btn");
-    if (secBtn) secBtn.textContent = state.lang === "vi" ? "Bảo mật từ xa…" : "Remote Security…";
+    const settingsTitle = document.getElementById("settings-modal-title");
+    if (settingsTitle) settingsTitle.textContent = state.lang === "vi" ? "Cài đặt" : "Settings";
+    const openSettingsBtn = document.getElementById("open-settings-btn");
+    if (openSettingsBtn) {
+      openSettingsBtn.title = state.lang === "vi" ? "Cài đặt" : "Settings";
+      openSettingsBtn.setAttribute("aria-label", state.lang === "vi" ? "Cài đặt" : "Settings");
+    }
+    const secRemote = document.getElementById("settings-sec-remote");
+    if (secRemote) secRemote.textContent = state.lang === "vi" ? "Truy cập từ xa" : "Remote Access";
+    const secGeneral = document.getElementById("settings-sec-general");
+    if (secGeneral) secGeneral.textContent = state.lang === "vi" ? "Giao diện & Ứng dụng" : "General & App";
+    const svcLbl = document.getElementById("tunnel-service-label");
+    if (svcLbl) svcLbl.textContent = state.lang === "vi" ? "Tailscale Service (tuỳ chọn)" : "Tailscale Service (optional)";
+    const svcHint = document.getElementById("tunnel-service-hint");
+    if (svcHint) {
+      svcHint.innerHTML = state.lang === "vi"
+        ? "Để trống để dùng tên miền Tailscale của máy, hoặc nhập service như <code>svc:ar</code>."
+        : "Leave blank for this device's Tailscale hostname, or enter a service like <code>svc:ar</code>.";
+    }
+    const svcInput = document.getElementById("tunnel-service-input");
+    if (svcInput) svcInput.placeholder = state.lang === "vi" ? "vd: svc:ar (để trống = tên máy)" : "e.g. svc:ar (blank = device hostname)";
+    const svcSaveBtn = document.getElementById("tunnel-save-btn");
+    if (svcSaveBtn && !svcSaveBtn.disabled) svcSaveBtn.textContent = t("save");
+    const verLbl = document.getElementById("about-version-label");
+    if (verLbl) verLbl.textContent = state.lang === "vi" ? "Phiên bản" : "Version";
+    const repoLbl = document.getElementById("about-repo-label");
+    if (repoLbl) repoLbl.textContent = state.lang === "vi" ? "Mã nguồn" : "Repository";
+    document.querySelectorAll("button[data-set-lang]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.setLang === state.lang);
+    });
     const secTitle = document.getElementById("security-modal-title");
     if (secTitle) secTitle.textContent = state.lang === "vi" ? "Bảo mật từ xa" : "Remote Security";
     const secPwTitle = document.getElementById("security-pw-title");
@@ -227,28 +255,34 @@
     document.title = t("pageTitle");
   }
 
-  let headerTunnelState = { running: false, url: "", service: "", busy: false };
+  let headerTunnelState = { running: false, url: "", service: "", installed: true, busy: false };
 
   function updateHeaderTunnelUI() {
-    const tunBtn = document.getElementById("header-tunnel-btn");
-    const copyBtn = document.getElementById("header-tunnel-copy-btn");
-    const cfgBtn = document.getElementById("header-tunnel-token-btn");
-    if (tunBtn) {
-      tunBtn.disabled = headerTunnelState.busy;
+    const toggle = document.getElementById("settings-ts-toggle");
+    const sub = document.getElementById("settings-ts-status-sub");
+    const urlRow = document.getElementById("settings-ts-url-row");
+    const urlLink = document.getElementById("settings-ts-url-link");
+    const isVi = state.lang === "vi";
+    if (toggle) {
+      toggle.checked = Boolean(headerTunnelState.running);
+      toggle.disabled = Boolean(headerTunnelState.busy || !headerTunnelState.installed);
+    }
+    if (sub) {
       if (headerTunnelState.busy) {
-        tunBtn.textContent = state.lang === "vi" ? "Đang cập nhật Tailscale…" : "Updating Tailscale…";
+        sub.innerHTML = `${spinnerHtml()}<span>${esc(isVi ? "Đang cập nhật…" : "Updating…")}</span>`;
+      } else if (!headerTunnelState.installed) {
+        sub.textContent = isVi ? "Chưa cài Tailscale CLI" : "Tailscale CLI not installed";
       } else if (headerTunnelState.running) {
-        tunBtn.textContent = state.lang === "vi" ? "Tắt Tailscale" : "Disable Tailscale";
+        sub.innerHTML = `<span class="active-dot" aria-hidden="true"></span><span>${esc(isVi ? "Đang bật · tailnet only" : "Active · tailnet only")}</span>`;
       } else {
-        tunBtn.textContent = state.lang === "vi" ? "Bật Tailscale" : "Enable Tailscale";
+        sub.textContent = isVi ? "Đang tắt · chỉ truy cập cục bộ" : "Off · local access only";
       }
     }
-    if (copyBtn) {
-      copyBtn.textContent = state.lang === "vi" ? "Copy link Tailscale" : "Copy Tailscale URL";
-      copyBtn.classList.toggle("hidden", !headerTunnelState.running || !headerTunnelState.url);
-    }
-    if (cfgBtn) {
-      cfgBtn.textContent = state.lang === "vi" ? "Cấu hình Tailscale…" : "Tailscale Settings…";
+    const hasURL = Boolean(headerTunnelState.running && headerTunnelState.url);
+    if (urlRow) urlRow.classList.toggle("hidden", !hasURL);
+    if (urlLink && hasURL) {
+      urlLink.href = headerTunnelState.url;
+      urlLink.textContent = headerTunnelState.url;
     }
   }
 
@@ -3088,21 +3122,70 @@
     headerMoreBtn?.setAttribute("aria-expanded", "false");
   }
 
-  headerMoreBtn?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!headerMoreMenu) return;
-    const isHidden = headerMoreMenu.classList.toggle("hidden");
-    headerMoreBtn.setAttribute("aria-expanded", isHidden ? "false" : "true");
-    if (!isHidden) {
-      apiJSON("/api/tunnel").then((d) => {
-        headerTunnelState = { running: Boolean(d.running), url: d.url || "", service: d.service || "", busy: false };
-        updateHeaderTunnelUI();
-      }).catch(() => {});
-    }
+  const settingsModal = document.getElementById("settings-modal");
+  const openSettingsBtn = document.getElementById("open-settings-btn");
+  const settingsModalClose = document.getElementById("settings-modal-close");
+  const settingsTsToggle = document.getElementById("settings-ts-toggle");
+  const settingsTsCopyBtn = document.getElementById("settings-ts-copy-btn");
+  const tunnelForm = document.getElementById("tunnel-form");
+  const tunnelServiceInput = document.getElementById("tunnel-service-input");
+  const tunnelFormError = document.getElementById("tunnel-form-error");
+
+  function closeHeaderMoreMenu() {
+    // Kept as a no-op helper for callers; unified settings modal handles closing directly.
+  }
+
+  function openSettingsModal() {
+    if (!settingsModal) return;
+    applyStaticI18n();
+    tunnelFormError?.classList.add("hidden");
+    setSecurityError("");
+    if (securityPwInput) securityPwInput.value = "";
+    if (securityTotpCodeInput) securityTotpCodeInput.value = "";
+    pendingTotpSecret = "";
+    securityTotpSetupBox?.classList.add("hidden");
+    securityTotpActions?.classList.remove("hidden");
+
+    settingsModal.classList.remove("hidden");
+    syncModalScrollLock();
+
+    apiJSON("/api/tunnel").then((d) => {
+      headerTunnelState = {
+        running: Boolean(d.running),
+        url: d.url || "",
+        service: d.service || "",
+        installed: d.installed !== false,
+        busy: false,
+      };
+      if (tunnelServiceInput) tunnelServiceInput.value = d.service || "";
+      updateHeaderTunnelUI();
+    }).catch(() => {});
+
+    apiJSON("/api/auth/settings").then((d) => {
+      renderSecuritySettings(d);
+    }).catch(() => {});
+
+    apiJSON("/api/app-update").then((info) => {
+      const verVal = document.getElementById("about-version-val");
+      if (verVal && info.currentVersion) {
+        verVal.textContent = "v" + info.currentVersion;
+      }
+    }).catch(() => {});
+  }
+
+  function closeSettingsModal() {
+    settingsModal?.classList.add("hidden");
+    syncModalScrollLock();
+  }
+
+  openSettingsBtn?.addEventListener("click", openSettingsModal);
+  settingsModalClose?.addEventListener("click", closeSettingsModal);
+  settingsModal?.addEventListener("click", (e) => {
+    if (e.target === settingsModal) closeSettingsModal();
   });
 
-  document.getElementById("header-tunnel-btn")?.addEventListener("click", async () => {
-    const nextEnabled = !headerTunnelState.running;
+  settingsTsToggle?.addEventListener("change", async (e) => {
+    const nextEnabled = Boolean(e.currentTarget.checked);
     headerTunnelState.busy = true;
     updateHeaderTunnelUI();
     try {
@@ -3110,7 +3193,14 @@
         method: "POST",
         body: JSON.stringify({ enabled: nextEnabled }),
       });
-      headerTunnelState = { running: Boolean(d.running), url: d.url || "", service: d.service || "", busy: false };
+      headerTunnelState = {
+        running: Boolean(d.running),
+        url: d.url || "",
+        service: d.service || "",
+        installed: d.installed !== false,
+        busy: false,
+      };
+      if (tunnelServiceInput && d.service) tunnelServiceInput.value = d.service;
       updateHeaderTunnelUI();
       if (headerTunnelState.running && headerTunnelState.url) {
         try {
@@ -3129,7 +3219,7 @@
     }
   });
 
-  document.getElementById("header-tunnel-copy-btn")?.addEventListener("click", async () => {
+  settingsTsCopyBtn?.addEventListener("click", async () => {
     if (!headerTunnelState.url) return;
     try {
       await navigator.clipboard.writeText(headerTunnelState.url);
@@ -3137,68 +3227,27 @@
     } catch {
       showToast("Unable to copy URL");
     }
-    closeHeaderMoreMenu();
-  });
-
-  const tunnelModal = document.getElementById("tunnel-modal");
-  const tunnelForm = document.getElementById("tunnel-form");
-  const tunnelServiceInput = document.getElementById("tunnel-service-input");
-  const tunnelFormError = document.getElementById("tunnel-form-error");
-
-  function openTunnelModal() {
-    if (!tunnelModal) return;
-    const isVi = state.lang === "vi";
-    const titleEl = document.getElementById("tunnel-modal-title");
-    const svcLbl = document.getElementById("tunnel-service-label");
-    const svcHint = document.getElementById("tunnel-service-hint");
-    const cancelBtn = document.getElementById("tunnel-cancel-btn");
-    const saveBtn = document.getElementById("tunnel-save-btn");
-    if (titleEl) titleEl.textContent = isVi ? "Cấu hình Tailscale Serve" : "Tailscale Serve Settings";
-    if (svcLbl) svcLbl.textContent = isVi ? "Tailscale Service (tuỳ chọn)" : "Tailscale Service (optional)";
-    if (svcHint) {
-      svcHint.innerHTML = isVi
-        ? "Để trống để dùng tên miền Tailscale mặc định của máy, hoặc nhập tên service như <code>svc:ar</code>."
-        : "Leave blank to serve on this device's Tailscale hostname, or enter a Tailscale Service name like <code>svc:ar</code>.";
-    }
-    if (tunnelServiceInput) tunnelServiceInput.placeholder = isVi ? "vd: svc:ar (để trống = tên máy)" : "e.g. svc:ar (blank = device hostname)";
-    if (cancelBtn) cancelBtn.textContent = t("cancel");
-    if (saveBtn) saveBtn.textContent = t("save");
-    tunnelFormError?.classList.add("hidden");
-    apiJSON("/api/tunnel").then((d) => {
-      if (tunnelServiceInput) tunnelServiceInput.value = d.service || "";
-    }).catch(() => {});
-    tunnelModal.classList.remove("hidden");
-    syncModalScrollLock();
-    tunnelServiceInput?.focus();
-  }
-
-  function closeTunnelModal() {
-    tunnelModal?.classList.add("hidden");
-    syncModalScrollLock();
-  }
-
-  document.getElementById("tunnel-modal-close")?.addEventListener("click", closeTunnelModal);
-  document.getElementById("tunnel-cancel-btn")?.addEventListener("click", closeTunnelModal);
-  tunnelModal?.addEventListener("click", (e) => {
-    if (e.target === tunnelModal) closeTunnelModal();
   });
 
   tunnelForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     tunnelFormError?.classList.add("hidden");
     const saveBtn = document.getElementById("tunnel-save-btn");
-    const cancelBtn = document.getElementById("tunnel-cancel-btn");
     const svc = (tunnelServiceInput?.value || "").trim();
     const restore = setButtonPending(saveBtn, state.lang === "vi" ? "Đang lưu…" : "Saving…");
-    if (cancelBtn) cancelBtn.disabled = true;
     try {
       const d = await apiJSON("/api/tunnel", {
         method: "POST",
         body: JSON.stringify({ service: svc }),
       });
-      headerTunnelState = { running: Boolean(d.running), url: d.url || "", service: d.service || "", busy: false };
+      headerTunnelState = {
+        running: Boolean(d.running),
+        url: d.url || "",
+        service: d.service || "",
+        installed: d.installed !== false,
+        busy: false,
+      };
       updateHeaderTunnelUI();
-      closeTunnelModal();
       showToast(
         d.service
           ? (state.lang === "vi" ? `Đã lưu Tailscale Service: ${d.service}` : `Saved Tailscale Service: ${d.service}`)
@@ -3211,65 +3260,13 @@
       }
     } finally {
       restore();
-      if (cancelBtn) cancelBtn.disabled = false;
     }
   });
 
-  document.getElementById("header-tunnel-token-btn")?.addEventListener("click", () => {
-    closeHeaderMoreMenu();
-    openTunnelModal();
-  });
-
-  document.getElementById("header-lang-select")?.addEventListener("change", (e) => {
-    setLang(e.currentTarget.value);
-  });
-
-  const aboutModal = document.getElementById("about-modal");
-
-  function openAboutModal() {
-    if (!aboutModal) return;
-    const isVi = state.lang === "vi";
-    const titleEl = document.getElementById("about-modal-title");
-    const verLbl = document.getElementById("about-version-label");
-    const verVal = document.getElementById("about-version-val");
-    const copyLbl = document.getElementById("about-copyright-label");
-    const repoLbl = document.getElementById("about-repo-label");
-    const credLbl = document.getElementById("about-credits-label");
-    const credText = document.getElementById("about-credits-text");
-    const closeBtn = document.getElementById("about-close-btn");
-    if (titleEl) titleEl.textContent = isVi ? "Giới thiệu Agent Runtime" : "About Agent Runtime";
-    if (verLbl) verLbl.textContent = isVi ? "Phiên bản" : "Version";
-    if (copyLbl) copyLbl.textContent = isVi ? "Bản quyền" : "Copyright";
-    if (repoLbl) repoLbl.textContent = isVi ? "Mã nguồn" : "Repository";
-    if (credLbl) credLbl.textContent = "Credits";
-    if (credText) {
-      credText.textContent = isVi
-        ? "Công cụ quản lý các CLI AI agent trên máy (Antigravity, Claude Code, Codex, OpenCode, ACP v1), chuyển đổi đa tài khoản theo hạn mức và truy cập từ xa qua Tailscale Serve."
-        : "Built for managing local AI coding runtimes (Antigravity, Claude Code, Codex, OpenCode, ACP v1), multi-account vaults, quota auto-switching, and Tailscale Serve remote access.";
-    }
-    if (closeBtn) closeBtn.textContent = isVi ? "Đóng" : "Close";
-    apiJSON("/api/app-update").then((info) => {
-      if (verVal && info.currentVersion) {
-        verVal.textContent = "v" + info.currentVersion;
-      }
-    }).catch(() => {});
-    aboutModal.classList.remove("hidden");
-    syncModalScrollLock();
-  }
-
-  function closeAboutModal() {
-    aboutModal?.classList.add("hidden");
-    syncModalScrollLock();
-  }
-
-  document.getElementById("header-about-btn")?.addEventListener("click", () => {
-    closeHeaderMoreMenu();
-    openAboutModal();
-  });
-  document.getElementById("about-modal-close")?.addEventListener("click", closeAboutModal);
-  document.getElementById("about-close-btn")?.addEventListener("click", closeAboutModal);
-  aboutModal?.addEventListener("click", (e) => {
-    if (e.target === aboutModal) closeAboutModal();
+  document.querySelectorAll("button[data-set-lang]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setLang(btn.dataset.setLang);
+    });
   });
 
   document.getElementById("header-update-btn")?.addEventListener("click", async (e) => {
@@ -3279,10 +3276,14 @@
     btn.textContent = isVi ? "Đang kiểm tra…" : "Checking…";
     try {
       const info = await apiJSON("/api/app-update");
+      const verVal = document.getElementById("about-version-val");
+      if (verVal && info.currentVersion) {
+        verVal.textContent = "v" + info.currentVersion;
+      }
       if (!info.updateAvailable) {
         btn.disabled = false;
-        btn.textContent = isVi ? `Đã mới nhất (v${info.latestVersion || info.currentVersion})` : `Up to date (v${info.latestVersion || info.currentVersion})`;
-        showToast(btn.textContent);
+        btn.textContent = isVi ? "Đã mới nhất" : "Up to date";
+        showToast(isVi ? `Đã mới nhất (v${info.latestVersion || info.currentVersion})` : `Up to date (v${info.latestVersion || info.currentVersion})`);
         return;
       }
       btn.textContent = isVi ? `Đang tải v${info.latestVersion}…` : `Updating to v${info.latestVersion}…`;
@@ -3290,7 +3291,6 @@
       btn.disabled = false;
       btn.textContent = isVi ? `Đã tải v${res.latestVersion}` : `Updated to v${res.latestVersion}`;
       showToast(res.message || btn.textContent);
-      closeHeaderMoreMenu();
     } catch (err) {
       btn.disabled = false;
       btn.textContent = isVi ? "Kiểm tra cập nhật" : "Check for Updates";
@@ -3299,9 +3299,6 @@
   });
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest("#header-more-wrap")) {
-      closeHeaderMoreMenu();
-    }
     if (state.openMenuProfileId && !e.target.closest(".account-menu-wrap")) {
       state.openMenuProfileId = null;
       if (state.selectedId) renderDetail();
@@ -3310,7 +3307,7 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      closeHeaderMoreMenu();
+      closeSettingsModal();
       if (state.openMenuProfileId) {
         state.openMenuProfileId = null;
         if (state.selectedId) renderDetail();
@@ -3481,7 +3478,7 @@
   });
 
   headerLogoutBtn?.addEventListener("click", async () => {
-    closeHeaderMoreMenu();
+    closeSettingsModal();
     await fetch(apiURL("/api/auth/logout"), { method: "POST" }).catch(() => {});
     headerLogoutBtn.classList.add("hidden");
     showAuthModal();

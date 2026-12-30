@@ -3008,6 +3008,258 @@ body.embed .shell {
   }
 }
 
+/* Unified Settings Sheet / Modal (iOS / macOS Grouped Dark Preferences) */
+.settings-modal-card {
+  max-width: 520px;
+  max-height: 86dvh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #141417;
+  border: 1px solid var(--border-strong);
+}
+
+.settings-modal-header {
+  padding: 16px 20px 14px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.settings-modal-header h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.settings-body {
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.settings-section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  padding: 0 4px;
+}
+
+.settings-group {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  overflow: hidden;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-row:first-child {
+  border-top: none;
+}
+
+.settings-row-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+}
+
+.settings-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-row-lead {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.settings-icon-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+}
+
+.settings-icon-blue {
+  background: rgba(59, 130, 246, 0.16);
+  color: #60a5fa;
+}
+
+.settings-icon-green {
+  background: rgba(74, 222, 128, 0.14);
+  color: var(--success);
+}
+
+.settings-icon-amber {
+  background: rgba(229, 181, 103, 0.15);
+  color: var(--warn);
+}
+
+.settings-row-text {
+  min-width: 0;
+}
+
+.settings-row-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.settings-row-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 1px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-url-row {
+  background: rgba(59, 130, 246, 0.06);
+  padding: 9px 14px;
+}
+
+.settings-url-val {
+  font-size: 12.5px;
+  color: #60a5fa;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.settings-url-val:hover {
+  text-decoration: underline;
+}
+
+.settings-inline-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.settings-helper {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.settings-helper code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.settings-status-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.settings-status-pill.on {
+  background: rgba(74, 222, 128, 0.15);
+  color: var(--success);
+}
+
+.settings-segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+
+.settings-seg-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 4px 11px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.settings-seg-btn:hover {
+  color: var(--text);
+}
+
+.settings-seg-btn.active {
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.settings-repo-link {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.settings-logout-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.settings-modal-card :is(button, a, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1023px) {
+  .settings-modal-card {
+    max-width: 100%;
+    max-height: 90dvh;
+    background: #0b0b0e;
+    padding: 0;
+  }
+
+  .settings-modal-card::before {
+    margin: 10px auto 4px;
+  }
+
+  .settings-modal-header {
+    padding: 8px 18px 12px;
+  }
+
+  .settings-body {
+    padding: 14px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .modal-card {
     animation: none;

@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-title" content="Agent Runtime" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Agent Runtime</title>
-    <link rel="stylesheet" href="./styles.css?v=20261230-mobile12" />
+    <link rel="stylesheet" href="./styles.css?v=20261230-mobile13" />
   </head>
   <body>
     <main class="shell">
@@ -34,33 +34,19 @@
                 <polyline points="21 3 21 9 15 9" />
               </svg>
             </button>
-            <div class="account-menu-wrap" id="header-more-wrap">
-              <button id="header-more-btn" class="icon-btn" type="button" title="More" aria-label="More options" aria-haspopup="menu" aria-expanded="false">
-                <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
-                  <circle cx="3" cy="8" r="1.35"/>
-                  <circle cx="8" cy="8" r="1.35"/>
-                  <circle cx="13" cy="8" r="1.35"/>
-                </svg>
-              </button>
-              <div id="header-more-menu" class="account-menu header-more-menu hidden" role="menu">
-                <button id="header-tunnel-btn" class="account-menu-item" type="button" role="menuitem">Enable Tailscale</button>
-                <button id="header-tunnel-copy-btn" class="account-menu-item hidden" type="button" role="menuitem">Copy Tailscale URL</button>
-                <button id="header-tunnel-token-btn" class="account-menu-item" type="button" role="menuitem">Tailscale Settings…</button>
-                <button id="header-security-btn" class="account-menu-item" type="button" role="menuitem">Remote Security…</button>
-                <div class="account-menu-sep" role="separator"></div>
-                <div class="header-menu-lang-row">
-                  <label id="header-lang-label" for="header-lang-select">Language</label>
-                  <select id="header-lang-select" class="header-lang-select" aria-label="Language">
-                    <option value="en">English</option>
-                    <option value="vi">Tiếng Việt</option>
-                  </select>
-                </div>
-                <div class="account-menu-sep" role="separator"></div>
-                <button id="header-update-btn" class="account-menu-item" type="button" role="menuitem">Check for Updates</button>
-                <button id="header-about-btn" class="account-menu-item" type="button" role="menuitem">About</button>
-                <button id="header-logout-btn" class="account-menu-item hidden" type="button" role="menuitem">Sign out</button>
-              </div>
-            </div>
+            <button
+              id="open-settings-btn"
+              class="icon-btn"
+              type="button"
+              title="Settings"
+              aria-label="Settings"
+              aria-haspopup="dialog"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
           </div>
         </header>
 
@@ -121,63 +107,174 @@
       </div>
     </div>
 
-    <!-- Tailscale Serve Modal -->
-    <div id="tunnel-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tunnel-modal-title">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h2 id="tunnel-modal-title">Tailscale Serve Settings</h2>
-          <button id="tunnel-modal-close" class="icon-btn" type="button" aria-label="Close">
+    <!-- Unified Settings Sheet / Modal -->
+    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="modal-card settings-modal-card">
+        <div class="modal-header settings-modal-header">
+          <h2 id="settings-modal-title">Settings</h2>
+          <button id="settings-modal-close" class="icon-btn" type="button" aria-label="Close">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <path d="M18 6 6 18M6 6l12 12" />
             </svg>
           </button>
         </div>
-        <form id="tunnel-form" class="modal-form">
-          <label class="field">
-            <span id="tunnel-service-label">Tailscale Service (optional)</span>
-            <input id="tunnel-service-input" name="service" type="text" class="mono" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="e.g. svc:ar (blank = device hostname)" />
-            <small id="tunnel-service-hint">Leave blank to serve on this device's Tailscale hostname, or enter a Tailscale Service name like <code>svc:ar</code>.</small>
-          </label>
-          <div id="tunnel-form-error" class="form-error hidden"></div>
-          <div class="modal-actions">
-            <button type="button" id="tunnel-cancel-btn" class="btn btn-secondary">Cancel</button>
-            <button type="submit" id="tunnel-save-btn" class="btn btn-primary">Save</button>
-          </div>
-        </form>
-      </div>
-    </div>
 
-    <!-- About Modal -->
-    <div id="about-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="about-modal-title">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h2 id="about-modal-title">About Agent Runtime</h2>
-          <button id="about-modal-close" class="icon-btn" type="button" aria-label="Close">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-        <div class="about-body">
-          <div class="about-row">
-            <span class="about-key" id="about-version-label">Version</span>
-            <span class="mono" id="about-version-val">v1.0.6</span>
+        <div class="settings-body">
+          <!-- Section 1: Remote Access (Tailscale Serve) -->
+          <div class="settings-section">
+            <div class="settings-section-label" id="settings-sec-remote">Remote Access</div>
+            <div class="settings-group">
+              <div class="settings-row">
+                <div class="settings-row-lead">
+                  <span class="settings-icon-badge settings-icon-blue" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" />
+                    </svg>
+                  </span>
+                  <div class="settings-row-text">
+                    <div class="settings-row-title" id="settings-ts-title">Tailscale Serve</div>
+                    <div class="settings-row-sub" id="settings-ts-status-sub">Checking status…</div>
+                  </div>
+                </div>
+                <label class="switch" aria-label="Toggle Tailscale Serve">
+                  <input id="settings-ts-toggle" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div id="settings-ts-url-row" class="settings-row settings-url-row hidden">
+                <a id="settings-ts-url-link" class="settings-url-val mono" href="#" target="_blank" rel="noreferrer"></a>
+                <button id="settings-ts-copy-btn" class="btn btn-secondary btn-sm btn-icon-sq" type="button" title="Copy URL" aria-label="Copy Tailscale URL">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                </button>
+              </div>
+
+              <form id="tunnel-form" class="settings-row settings-row-col">
+                <label for="tunnel-service-input" class="settings-inline-label" id="tunnel-service-label">Tailscale Service (optional)</label>
+                <div class="security-inline">
+                  <input id="tunnel-service-input" name="service" type="text" class="mono" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="e.g. svc:ar (blank = device hostname)" />
+                  <button type="submit" id="tunnel-save-btn" class="btn btn-secondary">Save</button>
+                </div>
+                <div class="settings-helper" id="tunnel-service-hint">Leave blank for this device's Tailscale hostname, or enter a service like <code>svc:ar</code>.</div>
+                <div id="tunnel-form-error" class="form-error hidden"></div>
+              </form>
+            </div>
           </div>
-          <div class="about-row">
-            <span class="about-key" id="about-copyright-label">Copyright</span>
-            <span>© 2026 duinch-ai (nchungdev)</span>
+
+          <!-- Section 2: Remote Security -->
+          <div class="settings-section">
+            <div class="settings-section-label" id="security-modal-title">Remote Security</div>
+            <div class="settings-group">
+              <div class="settings-row settings-row-col">
+                <div class="settings-row-top">
+                  <div class="settings-row-lead">
+                    <span class="settings-icon-badge settings-icon-amber" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                      </svg>
+                    </span>
+                    <label for="security-pw-input" id="security-pw-title" class="settings-row-title">Remote Password</label>
+                  </div>
+                  <span id="security-pw-status" class="pill settings-status-pill">Off</span>
+                </div>
+                <div class="security-inline">
+                  <input id="security-pw-input" type="password" minlength="4" autocomplete="new-password" placeholder="New password (min 4 chars)…" />
+                  <button type="button" id="security-pw-save-btn" class="btn btn-primary">Save</button>
+                  <button type="button" id="security-pw-remove-btn" class="btn btn-secondary hidden">Disable</button>
+                </div>
+              </div>
+
+              <div class="settings-row settings-row-col">
+                <div class="settings-row-top">
+                  <div class="settings-row-lead">
+                    <span class="settings-icon-badge settings-icon-green" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                      </svg>
+                    </span>
+                    <span id="security-totp-title" class="settings-row-title">Authenticator (TOTP)</span>
+                  </div>
+                  <span id="security-totp-status" class="pill settings-status-pill">Off</span>
+                </div>
+                <div id="security-totp-actions" class="security-totp-actions">
+                  <button type="button" id="security-totp-setup-btn" class="btn btn-secondary btn-sm">Set up</button>
+                  <button type="button" id="security-totp-disable-btn" class="btn btn-secondary btn-sm hidden">Disable</button>
+                </div>
+                <div id="security-totp-setup-box" class="security-totp-grid hidden">
+                  <img id="security-totp-qr" class="security-qr-img" alt="Authenticator QR code" width="124" height="124" />
+                  <div class="security-totp-side">
+                    <div class="security-inline">
+                      <code id="security-totp-secret" class="mono security-secret-code"></code>
+                      <button type="button" id="security-totp-copy-btn" class="btn btn-secondary">Copy</button>
+                    </div>
+                    <div class="security-inline">
+                      <input id="security-totp-code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="mono" placeholder="6-digit code" aria-label="6-digit code" />
+                      <button type="button" id="security-totp-verify-btn" class="btn btn-primary">Verify</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div id="security-form-error" class="form-error hidden" style="margin-top:8px;"></div>
           </div>
-          <div class="about-row">
-            <span class="about-key" id="about-repo-label">Repository</span>
-            <a class="about-link mono" href="https://github.com/duinch-ai/agent-runtime" target="_blank" rel="noreferrer">github.com/duinch-ai/agent-runtime</a>
+
+          <!-- Section 3: General & About -->
+          <div class="settings-section">
+            <div class="settings-section-label" id="settings-sec-general">General &amp; App</div>
+            <div class="settings-group">
+              <div class="settings-row">
+                <div class="settings-row-lead">
+                  <span class="settings-icon-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6" />
+                    </svg>
+                  </span>
+                  <span id="header-lang-label" class="settings-row-title">Language</span>
+                </div>
+                <div class="settings-segmented" role="group" aria-label="Language">
+                  <button type="button" class="settings-seg-btn" data-set-lang="en">EN</button>
+                  <button type="button" class="settings-seg-btn" data-set-lang="vi">VI</button>
+                </div>
+              </div>
+
+              <div class="settings-row">
+                <div class="settings-row-lead">
+                  <span class="settings-icon-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="7 10 12 15 17 10" />
+                      <line x1="12" y1="15" x2="12" y2="3" />
+                    </svg>
+                  </span>
+                  <div class="settings-row-text">
+                    <div class="settings-row-title" id="about-version-label">Version</div>
+                    <div class="settings-row-sub mono" id="about-version-val">v1.0.20</div>
+                  </div>
+                </div>
+                <button id="header-update-btn" class="btn btn-secondary btn-sm" type="button">Check for Updates</button>
+              </div>
+
+              <div class="settings-row">
+                <div class="settings-row-lead">
+                  <span class="settings-icon-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="16 18 22 12 16 6" />
+                      <polyline points="8 6 2 12 8 18" />
+                    </svg>
+                  </span>
+                  <span class="settings-row-title" id="about-repo-label">Repository</span>
+                </div>
+                <a class="about-link mono settings-repo-link" href="https://github.com/duinch-ai/agent-runtime" target="_blank" rel="noreferrer">duinch-ai/agent-runtime ↗</a>
+              </div>
+            </div>
           </div>
-          <div class="about-credits">
-            <div class="about-key" id="about-credits-label">Credits</div>
-            <p class="about-credits-text" id="about-credits-text">Built for managing local AI coding runtimes (Antigravity, Claude Code, Codex, OpenCode, ACP v1), multi-account vaults, quota auto-switching, and Tailscale Serve remote access.</p>
-          </div>
-        </div>
-        <div class="modal-actions">
-          <button type="button" id="about-close-btn" class="btn btn-secondary">Close</button>
+
+          <button id="header-logout-btn" class="btn btn-danger settings-logout-btn hidden" type="button">Sign out</button>
         </div>
       </div>
     </div>
@@ -211,61 +308,6 @@
       </div>
     </div>
 
-    <!-- Remote Security Modal -->
-    <div id="security-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="security-modal-title">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h2 id="security-modal-title">Remote Security</h2>
-          <button id="security-modal-close" class="icon-btn" type="button" aria-label="Close">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-        <div class="security-form">
-          <div class="security-section">
-            <div class="security-head">
-              <label for="security-pw-input" id="security-pw-title" class="security-label">Remote Password</label>
-              <span id="security-pw-status" class="mono security-status">Off</span>
-            </div>
-            <div class="security-inline">
-              <input id="security-pw-input" type="password" minlength="4" autocomplete="new-password" placeholder="New password (min 4 chars)…" />
-              <button type="button" id="security-pw-save-btn" class="btn btn-primary">Save</button>
-              <button type="button" id="security-pw-remove-btn" class="btn btn-secondary hidden">Disable</button>
-            </div>
-          </div>
-
-          <div class="account-menu-sep" role="separator"></div>
-
-          <div class="security-section">
-            <div class="security-head">
-              <span id="security-totp-title" class="security-label">Authenticator (TOTP)</span>
-              <span id="security-totp-status" class="mono security-status">Off</span>
-            </div>
-            <div id="security-totp-actions" class="security-totp-actions">
-              <button type="button" id="security-totp-setup-btn" class="btn btn-secondary">Set up</button>
-              <button type="button" id="security-totp-disable-btn" class="btn btn-secondary hidden">Disable</button>
-            </div>
-            <div id="security-totp-setup-box" class="security-totp-grid hidden">
-              <img id="security-totp-qr" class="security-qr-img" alt="Authenticator QR code" width="124" height="124" />
-              <div class="security-totp-side">
-                <div class="security-inline">
-                  <code id="security-totp-secret" class="mono security-secret-code"></code>
-                  <button type="button" id="security-totp-copy-btn" class="btn btn-secondary">Copy</button>
-                </div>
-                <div class="security-inline">
-                  <input id="security-totp-code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="mono" placeholder="6-digit code" aria-label="6-digit code" />
-                  <button type="button" id="security-totp-verify-btn" class="btn btn-primary">Verify</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div id="security-form-error" class="form-error hidden"></div>
-        </div>
-      </div>
-    </div>
-
     <!-- Accounts Preferences Modal (Smart sort & Auto switch) -->
     <div id="accounts-prefs-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="accounts-prefs-title">
       <div class="modal-card">
@@ -281,6 +323,6 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261230-mobile12" defer></script>
+    <script src="./app.js?v=20261230-mobile13" defer></script>
   </body>
 </html>
