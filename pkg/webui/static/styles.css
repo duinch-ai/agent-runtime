@@ -2186,11 +2186,15 @@ body.embed .shell {
   }
 
   .accounts-table-row.active {
-    background: rgba(59, 130, 246, 0.09);
+    background: rgba(59, 130, 246, 0.065);
   }
 
-  .accounts-table-row.active td:first-child {
-    box-shadow: inset 3px 0 0 var(--accent);
+  .accounts-table tbody tr:last-child td:first-child {
+    border-bottom-left-radius: 11px;
+  }
+
+  .accounts-table tbody tr:last-child td:last-child {
+    border-bottom-right-radius: 11px;
   }
 
   .accounts-table-row.menu-open {
