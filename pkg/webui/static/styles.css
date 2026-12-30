@@ -1096,13 +1096,13 @@ body.embed .shell {
   min-width: 0;
   height: 36px;
   box-sizing: border-box;
-  padding: 0 11px;
+  padding: 0 11px 2px;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
   background: #141416;
   color: var(--text);
   font-size: 13px;
-  line-height: normal;
+  line-height: 1;
   font-family: inherit;
   -webkit-appearance: none;
   appearance: none;
@@ -2853,8 +2853,9 @@ body.embed .shell {
   .security-inline input {
     font-size: 16px;
     min-height: 42px;
-    height: auto;
-    padding: 9px 12px;
+    height: 42px;
+    padding: 0 12px 2px;
+    line-height: 1;
     border-radius: 10px;
   }
 
