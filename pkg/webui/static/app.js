@@ -1334,7 +1334,6 @@
           <div class="profile-info">
             ${renderProfileTitle("default", sysLabel === "System Default" && isEditingSys ? "" : sysLabel, sysBadges)}
             <div class="profile-meta">${esc(sysMeta)}</div>
-            ${sysLimitsHtml}
           </div>
           ${
             !isEditingSys
@@ -1347,6 +1346,7 @@
               : ""
           }
         </div>
+        ${sysLimitsHtml}
         ${isLoggingInSys ? renderInlineLoginPanel() : ""}
       </div>`);
     }
@@ -1392,7 +1392,6 @@
           <div class="profile-info">
             ${renderProfileTitle(p.id, p.label, profBadges)}
             ${metaParts.length ? `<div class="profile-meta">${esc(metaParts.join(" · "))}</div>` : ""}
-            ${limitsHtml}
           </div>
           ${
             !isEditing
@@ -1407,6 +1406,7 @@
               : ""
           }
         </div>
+        ${limitsHtml}
         ${isLoggingIn ? renderInlineLoginPanel() : ""}
       </div>`);
     }
@@ -1441,31 +1441,37 @@
     const isSavingSmartSort = isPending(`smartSort:${rt.id}`);
     const isSavingAutoSwitch = isPending(`autoSwitch:${rt.id}`);
     const headerActionsHtml = subTab === "list"
-      ? `<div style="display:flex; gap:12px; align-items:center;">
-          ${isRefreshingProf ? `<span class="pending-pill" aria-live="polite">${spinnerHtml()}${esc(t("refreshing"))}</span>` : ""}
-          ${profiles.length > 1 ? `<label class="auto-switch-toggle" title="Automatically sort by earliest quota reset; turn off to reorder manually">
-            <span class="auto-switch-label">${isSavingSmartSort ? spinnerHtml() : ""}${esc(t("smartSort"))}</span>
-            <span class="switch switch-sm">
-              <input id="toggle-smart-sort-input" type="checkbox" ${smartSort ? "checked" : ""} ${isSavingSmartSort ? "disabled" : ""} />
-              <span class="slider"></span>
-            </span>
-          </label>
-          <label class="auto-switch-toggle" title="Auto-switch in priority order when 5h or 7d quota reaches 100%">
-            <span class="auto-switch-label">${isSavingAutoSwitch ? spinnerHtml() : ""}${esc(t("autoSwitch"))}</span>
-            <span class="switch switch-sm">
-              <input id="toggle-auto-switch-input" type="checkbox" ${autoSwitch ? "checked" : ""} ${isSavingAutoSwitch ? "disabled" : ""} />
-              <span class="slider"></span>
-            </span>
-          </label>` : ""}
-          ${supportsVault && isSysActive && rt.auth?.status === "signed-in" ? `<button id="capture-profile-btn" class="btn btn-primary btn-sm" type="button">${esc(t("saveCurrent"))}</button>` : ""}
-          <button id="toggle-add-profile-btn" class="btn btn-secondary btn-sm btn-icon-add" type="button" title="${esc(t("addAccount"))}" aria-label="${esc(t("addAccount"))}">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
-            </svg>
-          </button>
+      ? `<div class="accounts-toolbar-actions">
+          <div class="accounts-primary-actions">
+            ${isRefreshingProf ? `<span class="pending-pill accounts-refresh-pill" aria-live="polite">${spinnerHtml()}${esc(t("refreshing"))}</span>` : ""}
+            ${supportsVault && isSysActive && rt.auth?.status === "signed-in" ? `<button id="capture-profile-btn" class="btn btn-primary btn-sm" type="button">${esc(t("saveCurrent"))}</button>` : ""}
+            <button id="toggle-add-profile-btn" class="btn btn-secondary btn-sm btn-icon-add" type="button" title="${esc(t("addAccount"))}" aria-label="${esc(t("addAccount"))}">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+          ${profiles.length > 1 ? `<div class="accounts-toggles-group">
+            <label class="auto-switch-toggle" title="Automatically sort by earliest quota reset; turn off to reorder manually">
+              <span class="auto-switch-label">${isSavingSmartSort ? spinnerHtml() : ""}${esc(t("smartSort"))}</span>
+              <span class="switch switch-sm">
+                <input id="toggle-smart-sort-input" type="checkbox" ${smartSort ? "checked" : ""} ${isSavingSmartSort ? "disabled" : ""} />
+                <span class="slider"></span>
+              </span>
+            </label>
+            <label class="auto-switch-toggle" title="Auto-switch in priority order when 5h or 7d quota reaches 100%">
+              <span class="auto-switch-label">${isSavingAutoSwitch ? spinnerHtml() : ""}${esc(t("autoSwitch"))}</span>
+              <span class="switch switch-sm">
+                <input id="toggle-auto-switch-input" type="checkbox" ${autoSwitch ? "checked" : ""} ${isSavingAutoSwitch ? "disabled" : ""} />
+                <span class="slider"></span>
+              </span>
+            </label>
+          </div>` : ""}
         </div>`
-      : `<div style="display:flex; gap:8px; align-items:center;">
-          ${historyEntries.length ? `<button id="clear-history-btn" class="btn btn-secondary btn-sm" type="button">${esc(t("clear"))}</button>` : ""}
+      : `<div class="accounts-toolbar-actions">
+          <div class="accounts-primary-actions">
+            ${historyEntries.length ? `<button id="clear-history-btn" class="btn btn-secondary btn-sm" type="button">${esc(t("clear"))}</button>` : ""}
+          </div>
         </div>`;
 
     const bodyHtml = subTab === "list"
