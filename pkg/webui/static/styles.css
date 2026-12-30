@@ -2590,8 +2590,8 @@ body.embed .shell {
   }
 
   .accounts-table thead th {
-    padding: 10px 12px;
-    font-size: 11.5px;
+    padding: 10px 9px;
+    font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.03em;
@@ -2599,6 +2599,16 @@ body.embed .shell {
     text-align: left;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
+  }
+
+  .accounts-table thead th:first-child,
+  .accounts-table td:first-child {
+    padding-left: 14px;
+  }
+
+  .accounts-table thead th:last-child,
+  .accounts-table td:last-child {
+    padding-right: 14px;
   }
 
   .accounts-table thead th.accounts-col-actions {
@@ -2644,13 +2654,13 @@ body.embed .shell {
   }
 
   .accounts-table td {
-    padding: 11px 12px;
+    padding: 11px 9px;
     vertical-align: middle;
   }
 
   .accounts-col-account {
-    min-width: 200px;
-    max-width: 280px;
+    min-width: 150px;
+    max-width: 220px;
   }
 
   .accounts-col-account .profile-name {
@@ -2669,15 +2679,15 @@ body.embed .shell {
   }
 
   .accounts-col-quota {
-    width: 112px;
+    width: 82px;
     white-space: nowrap;
   }
 
   .table-quota-cell {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    width: 96px;
+    gap: 6px;
+    width: 72px;
   }
 
   .table-quota-bar {
@@ -3837,6 +3847,112 @@ body.embed .shell {
   #runtime-card.card .runtime-row.footer-row,
   #runtime-card.card .runtime-row.scanning-row {
     grid-column: 1 / -1;
+  }
+}
+
+.detail-switcher-caret {
+  display: none;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.switcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.switcher-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.switcher-item:hover {
+  background: var(--surface-hover);
+}
+
+.switcher-item.active {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.34);
+}
+
+.switcher-item-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.switcher-item-lead .brand-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.switcher-item-text {
+  min-width: 0;
+}
+
+.switcher-item-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.switcher-item-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.switcher-item-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.switcher-footer-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 0;
+}
+
+.switcher-action-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+@media (max-width: 767px) {
+  .detail-title-group.is-switcher {
+    cursor: pointer;
+    padding: 3px 6px 3px 3px;
+    border-radius: 10px;
+    transition: background 140ms ease;
+  }
+
+  .detail-title-group.is-switcher:active {
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .detail-switcher-caret {
+    display: inline-flex;
+    align-items: center;
   }
 }
 

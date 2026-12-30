@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-title" content="Agent Runtime" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Agent Runtime</title>
-    <link rel="stylesheet" href="./styles.css?v=20261230-mobile28" />
+    <link rel="stylesheet" href="./styles.css?v=20261230-mobile29" />
   </head>
   <body>
     <main class="shell">
@@ -183,7 +183,7 @@
                   </span>
                   <div class="settings-row-text">
                     <div class="settings-row-title" id="about-version-label">Version</div>
-                    <div class="settings-row-sub mono" id="about-version-val">v1.0.35</div>
+                    <div class="settings-row-sub mono" id="about-version-val">v1.0.36</div>
                   </div>
                 </div>
                 <button id="header-update-btn" class="btn btn-secondary btn-sm" type="button">Check for Updates</button>
@@ -302,6 +302,21 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261230-mobile28" defer></script>
+    <!-- Mobile Runtime Switcher Bottom Sheet -->
+    <div id="runtime-switcher-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="runtime-switcher-title">
+      <div class="modal-card switcher-modal-card">
+        <div class="modal-header">
+          <h2 id="runtime-switcher-title">Switch Runtime</h2>
+          <button id="runtime-switcher-close" class="icon-btn" type="button" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div id="runtime-switcher-body" class="switcher-list"></div>
+      </div>
+    </div>
+
+    <script src="./app.js?v=20261230-mobile29" defer></script>
   </body>
 </html>

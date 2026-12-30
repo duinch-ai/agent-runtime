@@ -1271,11 +1271,14 @@
         </button>
 
         <div class="detail-header">
-          <div class="detail-title-group">
+          <div id="detail-runtime-switcher-trigger" class="detail-title-group is-switcher" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(state.lang === "vi" ? "Chuyển đổi runtime" : "Switch runtime")}">
             <div class="brand-icon">${brandIcon(rt.id)}</div>
             <div class="detail-title-meta">
               <div class="row-title-line">
                 <h1 class="detail-title">${esc(rt.name)}</h1>
+                <span class="detail-switcher-caret" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+                </span>
                 ${statusBadges(rt)}
               </div>
               <div class="row-subtitle mono detail-cli-sub">${esc(rt.cliCommand || rt.id)}</div>
@@ -1307,6 +1310,17 @@
     `;
 
     document.getElementById("back-btn").addEventListener("click", closeDetail);
+
+    const switcherTrigger = document.getElementById("detail-runtime-switcher-trigger");
+    switcherTrigger?.addEventListener("click", () => {
+      if (!isSplitViewport()) openRuntimeSwitcherModal();
+    });
+    switcherTrigger?.addEventListener("keydown", (e) => {
+      if (!isSplitViewport() && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        openRuntimeSwitcherModal();
+      }
+    });
 
     detailView.querySelectorAll("button.detail-tab[data-tab]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -1755,7 +1769,7 @@
           }
         }
       }
-      const totalCols = 3 + limitColumns.length;
+      const totalCols = 2 + limitColumns.length;
       const tableRows = [];
       for (let pIdx = 0; pIdx < profiles.length; pIdx++) {
         const p = profiles[pIdx];
@@ -1769,6 +1783,7 @@
         if (p.billing && p.billing !== "unknown") {
           subMeta.push(p.billing === "subscription" ? "Sub" : p.billing);
         }
+        if (p.lastUsedAt) subMeta.push(formatCompactTime(p.lastUsedAt));
         const profLimits = (p.limits && p.limits.length) ? p.limits : (isActive && rt.limits?.length ? rt.limits : []);
         const limitByLabel = new Map(profLimits.map((l) => [normalizeLimitLabel(l), l]));
         const isEditing = state.editingProfileId === p.id;
@@ -1808,10 +1823,9 @@
         tableRows.push(`<tr class="accounts-table-row ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isProfPending ? "is-pending" : ""}" data-profile-id="${esc(p.id)}" ${canDrag ? `draggable="true"` : ""}>
           <td class="accounts-col-account">
             ${renderProfileTitle(p.id, p.label, profBadges, isActive)}
-            ${subMeta.length && !isEditing ? `<div class="table-account-sub">${esc(subMeta.join(" · "))}</div>` : ""}
+            ${subMeta.length && !isEditing ? `<div class="table-account-sub" ${p.lastUsedAt ? `title="${esc(formatTime(p.lastUsedAt))}"` : ""}>${esc(subMeta.join(" · "))}</div>` : ""}
           </td>
           ${quotaCells}
-          <td class="accounts-col-time">${p.lastUsedAt ? `<span class="table-last-used" title="${esc(formatTime(p.lastUsedAt))}">${esc(formatCompactTime(p.lastUsedAt))}</span>` : `<span class="table-quota-empty">—</span>`}</td>
           <td class="accounts-col-actions">
             ${
               !isEditing
@@ -1839,7 +1853,6 @@
             <tr>
               <th class="accounts-col-account">${esc(t("account"))}</th>
               ${limitColumns.map((col) => `<th class="accounts-col-quota">${esc(col)}</th>`).join("")}
-              <th class="accounts-col-time">${esc(state.lang === "vi" ? "Dùng lần cuối" : "Last used")}</th>
               <th class="accounts-col-actions">${esc(state.lang === "vi" ? "Hành động" : "Actions")}</th>
             </tr>
           </thead>
@@ -3412,8 +3425,87 @@
     }
   });
 
+  const runtimeSwitcherModal = document.getElementById("runtime-switcher-modal");
+  const runtimeSwitcherBody = document.getElementById("runtime-switcher-body");
+
+  function closeRuntimeSwitcherModal() {
+    runtimeSwitcherModal?.classList.add("hidden");
+    syncModalScrollLock();
+  }
+
+  function openRuntimeSwitcherModal() {
+    if (!runtimeSwitcherModal || !runtimeSwitcherBody) return;
+    const isVi = state.lang === "vi";
+    const titleEl = document.getElementById("runtime-switcher-title");
+    if (titleEl) titleEl.textContent = isVi ? "Chuyển Runtime" : "Switch Runtime";
+
+    const availabilityRank = (r) => (!r.installed ? 2 : hasDiagnostic(r, "runtime-incompatible") ? 1 : 0);
+    const sorted = [...state.runtimes].sort((a, b) => {
+      const d = availabilityRank(a) - availabilityRank(b);
+      if (d !== 0) return d;
+      return String(a.name || a.id).localeCompare(String(b.name || b.id), undefined, { sensitivity: "base" });
+    });
+
+    const itemsHtml = sorted
+      .map((r) => {
+        const active = r.id === state.selectedId;
+        const health = runtimeHealthInfo(r);
+        const dotTone = health.tone === "crit" ? "crit" : health.tone === "warn" ? "warn" : "ok";
+        const pctHtml = health.maxPct != null ? `<span class="sidebar-pct">${health.maxPct}%</span>` : "";
+        return `<button type="button" class="switcher-item ${active ? "active" : ""}" data-switch-rt="${esc(r.id)}">
+          <div class="switcher-item-lead">
+            <div class="brand-icon">${brandIcon(r.id)}</div>
+            <div class="switcher-item-text">
+              <div class="switcher-item-name">${esc(r.name)}</div>
+              <div class="switcher-item-sub mono">${esc(r.version ? `v${r.version}` : health.label)}</div>
+            </div>
+          </div>
+          <div class="switcher-item-right">
+            ${pctHtml}
+            <span class="sidebar-dot sidebar-dot-${dotTone}" aria-hidden="true"></span>
+          </div>
+        </button>`;
+      })
+      .join("");
+
+    runtimeSwitcherBody.innerHTML = `${itemsHtml}
+      <div class="switcher-footer-sep"></div>
+      <div class="switcher-action-row">
+        <button type="button" id="switcher-acp-btn" class="btn btn-secondary btn-sm">+ ${esc(t("customAcpTitle"))}</button>
+        <button type="button" id="switcher-settings-btn" class="btn btn-secondary btn-sm">${esc(isVi ? "Cài đặt" : "Settings")}</button>
+      </div>`;
+
+    runtimeSwitcherBody.querySelectorAll("button[data-switch-rt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextId = btn.dataset.switchRt;
+        closeRuntimeSwitcherModal();
+        if (nextId && nextId !== state.selectedId) {
+          openDetail(nextId, state.detailTab || "overview");
+        }
+      });
+    });
+
+    document.getElementById("switcher-acp-btn")?.addEventListener("click", () => {
+      closeRuntimeSwitcherModal();
+      openAcpModal();
+    });
+    document.getElementById("switcher-settings-btn")?.addEventListener("click", () => {
+      closeRuntimeSwitcherModal();
+      openSettingsModal(true);
+    });
+
+    runtimeSwitcherModal.classList.remove("hidden");
+    syncModalScrollLock();
+  }
+
+  document.getElementById("runtime-switcher-close")?.addEventListener("click", closeRuntimeSwitcherModal);
+  runtimeSwitcherModal?.addEventListener("click", (e) => {
+    if (e.target === runtimeSwitcherModal) closeRuntimeSwitcherModal();
+  });
+
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      closeRuntimeSwitcherModal();
       closeSettingsModal();
       if (state.openMenuProfileId) {
         state.openMenuProfileId = null;
