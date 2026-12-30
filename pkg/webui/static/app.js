@@ -337,14 +337,6 @@
     </svg>`;
   }
 
-  function infoIconSvg() {
-    return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9.5" />
-      <line x1="12" y1="16" x2="12" y2="11.5" />
-      <circle cx="12" cy="8" r="0.6" fill="currentColor" stroke="none" />
-    </svg>`;
-  }
-
   function trashIconSvg() {
     return `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <polyline points="3 6 5 6 21 6" />
@@ -948,6 +940,7 @@
         { id: "test", label: t("tabQuickTest") }
       );
     }
+    tabs.push({ id: "details", label: t("more") });
     if (!tabs.some((t) => t.id === state.detailTab)) {
       state.detailTab = "overview";
     }
@@ -1047,6 +1040,20 @@
         <div id="test-console" class="console-output hidden"></div>
         <div id="test-meta" class="console-meta hidden"></div>
       </div>`;
+    } else if (activeTab === "details") {
+      const loginCmd = rt.effectiveLoginCommand || rt.loginCommand || "";
+      tabBodyHtml = `<div class="section-card">
+        <div class="section-header">
+          <h2 class="section-title">${esc(t("more"))}</h2>
+        </div>
+        <div class="kv-grid">
+          <div class="kv-label">${esc(t("version"))}</div>
+          <div class="kv-value mono">${esc(rt.version || "—")}${rt.testedVersion ? ` <span class="row-subtitle">(tested: v${esc(rt.testedVersion)})</span>` : ""}</div>
+          <div class="kv-label">${esc(t("binaryPath"))}</div>
+          <div class="kv-value mono">${esc(rt.binaryPath || "Not found")}${rt.binarySource ? ` <span class="pill">${esc(rt.binarySource)}</span>` : ""}</div>
+          ${loginCmd ? `<div class="kv-label">${esc(t("loginCommand"))}</div><div class="kv-value mono">${esc(loginCmd)}</div>` : ""}
+        </div>
+      </div>`;
     }
 
     detailView.innerHTML = `
@@ -1083,7 +1090,6 @@
             </label>`
                 : ""
             }
-            <button id="detail-info-btn" class="icon-btn" type="button" title="${esc(t("more"))}" aria-label="${esc(t("more"))}">${infoIconSvg()}</button>
           </div>
         </div>
       </div>
@@ -1095,7 +1101,6 @@
     `;
 
     document.getElementById("back-btn").addEventListener("click", closeDetail);
-    document.getElementById("detail-info-btn")?.addEventListener("click", () => openRuntimeInfoModal(rt));
 
     detailView.querySelectorAll("button.detail-tab[data-tab]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -2673,48 +2678,9 @@
       document.getElementById("about-modal"),
       document.getElementById("auth-modal"),
       document.getElementById("security-modal"),
-      document.getElementById("runtime-info-modal"),
     ].some((el) => el && !el.classList.contains("hidden"));
     document.body.classList.toggle("modal-open", anyOpen);
   }
-
-  const runtimeInfoModal = document.getElementById("runtime-info-modal");
-  function openRuntimeInfoModal(rt) {
-    if (!runtimeInfoModal || !rt) return;
-    const titleEl = document.getElementById("runtime-info-title");
-    const bodyEl = document.getElementById("runtime-info-body");
-    const okBtn = document.getElementById("runtime-info-ok");
-    if (titleEl) titleEl.textContent = `${rt.name} · ${t("more")}`;
-    if (okBtn) okBtn.textContent = state.lang === "vi" ? "Đóng" : "Close";
-    if (bodyEl) {
-      const loginCmd = rt.effectiveLoginCommand || rt.loginCommand || "";
-      bodyEl.innerHTML = `
-        <div class="about-row">
-          <span class="about-key">${esc(t("version"))}</span>
-          <span class="mono">${esc(rt.version || "—")}${rt.testedVersion ? ` <span class="row-subtitle">(tested: v${esc(rt.testedVersion)})</span>` : ""}</span>
-        </div>
-        <div class="about-row">
-          <span class="about-key">${esc(t("binaryPath"))}</span>
-          <span class="mono" style="text-align:right; word-break:break-all;">${esc(rt.binaryPath || "Not found")}${rt.binarySource ? ` <span class="pill">${esc(rt.binarySource)}</span>` : ""}</span>
-        </div>
-        ${loginCmd ? `<div class="about-row">
-          <span class="about-key">${esc(t("loginCommand"))}</span>
-          <code class="mono" style="text-align:right;">${esc(loginCmd)}</code>
-        </div>` : ""}
-      `;
-    }
-    runtimeInfoModal.classList.remove("hidden");
-    syncModalScrollLock();
-  }
-  function closeRuntimeInfoModal() {
-    runtimeInfoModal?.classList.add("hidden");
-    syncModalScrollLock();
-  }
-  document.getElementById("runtime-info-close")?.addEventListener("click", closeRuntimeInfoModal);
-  document.getElementById("runtime-info-ok")?.addEventListener("click", closeRuntimeInfoModal);
-  runtimeInfoModal?.addEventListener("click", (e) => {
-    if (e.target === runtimeInfoModal) closeRuntimeInfoModal();
-  });
 
   function openAcpModal() {
     acpForm.reset();
