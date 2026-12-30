@@ -120,7 +120,12 @@ body.embed .shell {
   color: var(--text);
 }
 
+.icon-btn svg {
+  display: block;
+}
+
 .icon-btn.spinning svg {
+  transform-origin: 50% 50%;
   animation: spin 0.9s linear infinite;
 }
 
@@ -659,6 +664,8 @@ body.embed .shell {
 }
 
 .icon-spin {
+  display: block;
+  transform-origin: 50% 50%;
   animation: spin 0.9s linear infinite;
 }
 
@@ -1809,13 +1816,17 @@ body.embed .shell {
 
 .spinner-inline {
   display: inline-block;
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
   margin-right: 6px;
-  border: 1.5px solid currentColor;
+  border: 2px solid currentColor;
   border-right-color: transparent;
-  border-radius: 999px;
-  vertical-align: -1.5px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  vertical-align: middle;
+  flex-shrink: 0;
+  transform-origin: 50% 50%;
+  will-change: transform;
   animation: spin-inline 0.7s linear infinite;
 }
 
@@ -2277,14 +2288,14 @@ body.embed .shell {
   display: none;
 }
 
-/* Split-View Master-Detail (>= 768px): Native macOS & Tablet sidebar + live detail workspace */
+/* Split-View Master-Detail (>= 768px): Fixed sidebar width + steady full-width content pane */
 @media (min-width: 768px) {
   .shell {
     max-width: 100%;
     min-height: 100dvh;
     padding: 0;
     display: grid;
-    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-columns: 260px minmax(0, 1fr);
     align-items: start;
   }
 
@@ -2505,8 +2516,9 @@ body.embed .shell {
 
   #detail-view,
   #settings-view {
-    max-width: 880px;
-    margin: 0 auto;
+    max-width: none;
+    width: 100%;
+    margin: 0;
   }
 
   .back-btn {
@@ -2787,12 +2799,6 @@ body.embed .shell {
 
   .detail-tab-panel .model-item.selected {
     background: rgba(59, 130, 246, 0.08);
-  }
-}
-
-@media (min-width: 1024px) {
-  .shell {
-    grid-template-columns: 272px minmax(0, 1fr);
   }
 }
 
