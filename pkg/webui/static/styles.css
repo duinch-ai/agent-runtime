@@ -1388,7 +1388,13 @@ body.embed .shell {
   width: 22px;
   height: 22px;
   border-radius: 6px;
+  align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+}
+
+.btn-icon-add svg {
+  display: block;
 }
 
 .auto-switch-toggle {

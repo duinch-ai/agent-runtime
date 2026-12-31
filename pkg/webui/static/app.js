@@ -1731,8 +1731,8 @@
             <button id="mobile-toggle-history-btn" class="btn btn-secondary btn-sm btn-icon-sq mobile-only-btn" type="button" title="${esc(t("history"))}" aria-label="${esc(t("history"))}">${clockIconSvg()}</button>
             ${profiles.length > 1 ? `<button id="mobile-accounts-prefs-btn" class="btn btn-secondary btn-sm btn-icon-sq mobile-only-btn ${hasActiveAccountPref ? "is-active-icon" : ""}" type="button" title="${esc(state.lang === "vi" ? "Tuỳ chọn tài khoản" : "Account options")}" aria-label="${esc(state.lang === "vi" ? "Tuỳ chọn tài khoản" : "Account options")}">${slidersIconSvg()}</button>` : ""}
             <button id="toggle-add-profile-btn" class="btn btn-secondary btn-sm btn-icon-add" type="button" title="${esc(t("addAccount"))}" aria-label="${esc(t("addAccount"))}">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M6 2v8M2 6h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
               </svg>
             </button>
           </div>
