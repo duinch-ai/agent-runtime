@@ -137,8 +137,8 @@ def draw_tray_template_png(size: int = 44) -> bytes:
     d = ImageDraw.Draw(img)
 
     cx, cy = ss // 2, ss // 2
-    outer_r = int(ss * 0.36)
-    stroke = int(ss * 0.115)
+    outer_r = int(ss * 0.45)
+    stroke = int(ss * 0.135)
     black = (0, 0, 0, 255)
 
     # Open arc (135 deg -> 360 deg)
@@ -159,14 +159,14 @@ def draw_tray_template_png(size: int = 44) -> bytes:
         d.ellipse([ex - cap_r, ey - cap_r, ex + cap_r, ey + cap_r], fill=black)
 
     # Center dot
-    core_r = int(ss * 0.125)
+    core_r = int(ss * 0.15)
     d.ellipse([cx - core_r, cy - core_r, cx + core_r, cy + core_r], fill=black)
 
     # Indicator dot at 45 deg
     rad = math.radians(45)
     nx = cx + math.cos(rad) * r_mid
     ny = cy + math.sin(rad) * r_mid
-    dot_r = int(ss * 0.072)
+    dot_r = int(ss * 0.088)
     d.ellipse([nx - dot_r, ny - dot_r, nx + dot_r, ny + dot_r], fill=black)
 
     out = img.resize((size, size), Image.Resampling.LANCZOS)
