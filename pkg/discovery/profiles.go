@@ -944,27 +944,66 @@ func (s *AgentProfileStore) SetSmartSort(rt types.AgentRuntimeID, enabled bool) 
 	return s.persist(snapshot)
 }
 
-func longWindowStats(limits []types.AgentUsageLimit) (resetsAt int64, usedPct float64) {
+func primaryLimits(limits []types.AgentUsageLimit) []types.AgentUsageLimit {
+	if len(limits) > 2 {
+		return limits[:2]
+	}
+	return limits
+}
+
+func isPrimaryQuotaExhausted(limits []types.AgentUsageLimit, nowUnix int64) bool {
+	return isQuotaExhausted(primaryLimits(limits), nowUnix)
+}
+
+func limitWindowMinutes(lim types.AgentUsageLimit) int {
+	if lim.WindowMinutes > 0 {
+		return lim.WindowMinutes
+	}
+	lower := strings.ToLower(lim.Label + " " + lim.ID)
+	switch {
+	case strings.Contains(lower, "month") || strings.Contains(lower, "30d"):
+		return 43200
+	case strings.Contains(lower, "week") || strings.Contains(lower, "7d"):
+		return 10080
+	case strings.Contains(lower, "5h"):
+		return 300
+	default:
+		return 0
+	}
+}
+
+func scanLongWindowStats(limits []types.AgentUsageLimit, nowUnix int64) (resetsAt int64, usedPct float64) {
 	bestWin := -1
 	for _, lim := range limits {
-		win := lim.WindowMinutes
-		if win == 0 {
-			lower := strings.ToLower(lim.Label + " " + lim.ID)
-			switch {
-			case strings.Contains(lower, "month") || strings.Contains(lower, "30d"):
-				win = 43200
-			case strings.Contains(lower, "week") || strings.Contains(lower, "7d"):
-				win = 10080
-			case strings.Contains(lower, "5h"):
-				win = 300
-			}
+		if lim.ResetsAt <= nowUnix {
+			continue
 		}
-		if lim.ResetsAt > 0 && win >= bestWin {
-			if win > bestWin || (win == bestWin && (resetsAt == 0 || lim.ResetsAt < resetsAt)) {
-				bestWin = win
-				resetsAt = lim.ResetsAt
-				usedPct = lim.UsedPercent
-			}
+		win := limitWindowMinutes(lim)
+		if win > bestWin || (win == bestWin && (resetsAt == 0 || lim.ResetsAt < resetsAt)) {
+			bestWin = win
+			resetsAt = lim.ResetsAt
+			usedPct = lim.UsedPercent
+		}
+	}
+	if resetsAt > 0 {
+		return resetsAt, usedPct
+	}
+	bestWin = -1
+	for _, lim := range limits {
+		win := limitWindowMinutes(lim)
+		if win > bestWin {
+			bestWin = win
+			usedPct = lim.UsedPercent
+		}
+	}
+	return 0, usedPct
+}
+
+func longWindowStats(limits []types.AgentUsageLimit, nowUnix int64) (resetsAt int64, usedPct float64) {
+	resetsAt, usedPct = scanLongWindowStats(primaryLimits(limits), nowUnix)
+	if resetsAt == 0 && len(limits) > 2 {
+		if fallbackReset, fallbackPct := scanLongWindowStats(limits, nowUnix); fallbackReset > 0 {
+			return fallbackReset, fallbackPct
 		}
 	}
 	return resetsAt, usedPct
@@ -983,6 +1022,7 @@ func (s *AgentProfileStore) sortProfilesOptimalLocked(rt types.AgentRuntimeID) {
 	if len(rtProfiles) < 2 {
 		return
 	}
+	nowUnix := time.Now().Unix()
 	isUsable := func(p types.AgentLoginProfile) bool {
 		if p.AuthStatus != types.AuthSignedIn {
 			return false
@@ -998,8 +1038,12 @@ func (s *AgentProfileStore) sortProfilesOptimalLocked(rt types.AgentRuntimeID) {
 		if ua != ub {
 			return ua
 		}
-		ra, pa := longWindowStats(a.Limits)
-		rb, pb := longWindowStats(b.Limits)
+		ea, eb := isPrimaryQuotaExhausted(a.Limits, nowUnix), isPrimaryQuotaExhausted(b.Limits, nowUnix)
+		if ea != eb {
+			return !ea
+		}
+		ra, pa := longWindowStats(a.Limits, nowUnix)
+		rb, pb := longWindowStats(b.Limits, nowUnix)
 		if (ra > 0) != (rb > 0) {
 			return ra > 0
 		}
@@ -1007,7 +1051,7 @@ func (s *AgentProfileStore) sortProfilesOptimalLocked(rt types.AgentRuntimeID) {
 			return ra < rb
 		}
 		if pa != pb {
-			return pa > pb
+			return pa < pb
 		}
 		return strings.ToLower(a.Label) < strings.ToLower(b.Label)
 	})
