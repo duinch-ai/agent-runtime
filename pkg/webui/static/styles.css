@@ -2581,19 +2581,18 @@ body.embed .shell {
   }
 
   .accounts-toggles-group {
-    gap: 8px;
+    gap: 14px;
   }
 
   .auto-switch-toggle {
-    padding: 4px 10px;
-    border-radius: 999px;
+    padding: 0;
+    border-radius: 0;
     border: none;
-    background: rgba(255, 255, 255, 0.05);
-    transition: background 140ms ease;
+    background: transparent;
   }
 
-  .auto-switch-toggle:hover {
-    background: rgba(255, 255, 255, 0.085);
+  .auto-switch-toggle:hover .auto-switch-label {
+    color: var(--text);
   }
 
 }
