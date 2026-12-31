@@ -1,6 +1,8 @@
 package webui
 
 import (
+	"bufio"
+	"bytes"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -10,10 +12,15 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/duinch-ai/agent-runtime/pkg/discovery"
 	"github.com/duinch-ai/agent-runtime/pkg/service"
 	"github.com/duinch-ai/agent-runtime/pkg/types"
 )
@@ -452,5 +459,159 @@ func TestIsLocalCallbackURL(t *testing.T) {
 		if _, ok := isLocalCallbackURL(u); ok {
 			t.Fatalf("expected rejected non-loopback/invalid URL: %q", u)
 		}
+	}
+}
+
+func TestAntigravityLoginUsesAgyLoginAndOpensBrowser(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script mock only runs on unix")
+	}
+	binDir := t.TempDir()
+	openLog := filepath.Join(binDir, "open.log")
+	openBin := filepath.Join(binDir, "open")
+	if err := os.WriteFile(openBin, []byte("#!/bin/sh\necho \"$1\" >> \""+openLog+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agyBin := filepath.Join(binDir, "agy")
+	agyScript := `#!/bin/sh
+if [ "$1" = "acp" ] && [ "$2" = "--login" ]; then
+  echo "unified Google session is active; run 'agy login' to sign in again"
+  exit 1
+fi
+if [ "$1" = "login" ]; then
+  url="https://accounts.google.com/o/oauth2/auth?state=mock-ok"
+  open "$url"
+  echo "Opening your browser to sign in with Google..."
+  echo "If the browser doesn't open automatically, visit:"
+  echo "  $url"
+  exit 0
+fi
+echo "unexpected args: $@" >&2
+exit 2
+`
+	if err := os.WriteFile(agyBin, []byte(agyScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	def, ok := discovery.FindAgentRuntimeDefinition(types.RuntimeAntigravity)
+	if !ok || def.LoginCommand != "agy login" {
+		t.Fatalf("antigravity LoginCommand = %q, want %q", def.LoginCommand, "agy login")
+	}
+
+	svc := service.NewAgentRuntimeService(types.AgentHostConfig{
+		AppID:         "test-app",
+		DataDirectory: t.TempDir(),
+	}, nil)
+	if _, err := svc.Settings.Update(types.RuntimeAntigravity, types.UpdateAgentRuntimeRequest{BinaryPath: &agyBin}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(svc)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/runtimes/antigravity-cli/login", bytes.NewBufferString(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/runtimes/antigravity-cli/login = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+
+	var sawURL string
+	var sawDoneOK bool
+	sc := bufio.NewScanner(rec.Body)
+	curEvent := ""
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.HasPrefix(line, "event:") {
+			curEvent = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		} else if strings.HasPrefix(line, "data:") {
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if curEvent == "url" {
+				var p struct {
+					URL string `json:"url"`
+				}
+				_ = json.Unmarshal([]byte(data), &p)
+				sawURL = p.URL
+			} else if curEvent == "done" {
+				var p struct {
+					OK bool `json:"ok"`
+				}
+				_ = json.Unmarshal([]byte(data), &p)
+				sawDoneOK = p.OK
+			}
+		}
+	}
+	if !sawDoneOK {
+		t.Fatalf("expected SSE done ok=true, body=%s", rec.Body.String())
+	}
+	if sawURL != "https://accounts.google.com/o/oauth2/auth?state=mock-ok" {
+		t.Fatalf("expected SSE url event, got %q", sawURL)
+	}
+	openedRaw, err := os.ReadFile(openLog)
+	if err != nil {
+		t.Fatalf("expected mock open to be called: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(openedRaw)), "\n")
+	if len(lines) != 1 || lines[0] != "https://accounts.google.com/o/oauth2/auth?state=mock-ok" {
+		t.Fatalf("expected browser opened exactly once with auth URL, got %q", string(openedRaw))
+	}
+}
+
+func TestOpenURLEndpoint(t *testing.T) {
+	svc := service.NewAgentRuntimeService(types.AgentHostConfig{
+		AppID:         "test-app",
+		DataDirectory: t.TempDir(),
+	}, nil)
+	srv := NewServer(svc)
+	var opened []string
+	srv.openURLFunc = func(u string) error {
+		opened = append(opened, u)
+		return nil
+	}
+	handler := srv.Handler()
+
+	// 1. Valid loopback request opens URL once.
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4317/api/open-url", strings.NewReader(`{"url":"https://accounts.google.com/o/oauth2/auth?x=1"}`))
+	req.RemoteAddr = "127.0.0.1:51234"
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || len(opened) != 1 || opened[0] != "https://accounts.google.com/o/oauth2/auth?x=1" {
+		t.Fatalf("unexpected loopback open-url result: code=%d opened=%v body=%s", rec.Code, opened, rec.Body.String())
+	}
+
+	// 2. Non-loopback or proxied request is rejected.
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4317/api/open-url", strings.NewReader(`{"url":"https://example.com"}`))
+	req.RemoteAddr = "192.168.1.20:51234"
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-loopback open-url, got %d", rec.Code)
+	}
+
+	// 3. Invalid scheme is rejected.
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4317/api/open-url", strings.NewReader(`{"url":"file:///etc/passwd"}`))
+	req.RemoteAddr = "127.0.0.1:51234"
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for file:// scheme, got %d", rec.Code)
+	}
+	if len(opened) != 1 {
+		t.Fatalf("expected rejected requests not to call openURLFunc, got %v", opened)
+	}
+}
+
+func TestAddAccountModalCountdownJS(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping JS modal countdown tests")
+	}
+	cmd := exec.Command(nodePath, "--test", "app_login_modal_test.mjs")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("JS modal countdown tests failed:\n%s\nerr=%v", string(out), err)
 	}
 }

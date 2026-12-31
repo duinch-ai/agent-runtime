@@ -88,7 +88,7 @@ var BuiltInDefinitions = map[types.AgentRuntimeID]AgentRuntimeDefinition{
 		Binaries:      []string{"agy"},
 		VersionArgs:   []string{"--version"},
 		TestedVersion: "1.5.21",
-		LoginCommand:  "agy acp --login",
+		LoginCommand:  "agy login",
 	},
 }
 

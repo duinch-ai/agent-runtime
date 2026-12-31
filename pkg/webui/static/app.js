@@ -313,6 +313,8 @@
     activeLoginAbort: null,
     activeLoginId: null,
     activeLoginDelayTimer: null,
+    activeLoginDelayCancel: null,
+    loginRunSeq: 0,
     loginAuthUrl: "",
     loginInitialClipboard: "",
     loginLastAutoClip: "",
@@ -940,11 +942,14 @@
   }
 
   function openDetail(id, initialTab = "accounts") {
+    stopActiveLogin();
     state.selectedId = id;
     state.showAddProfile = false;
     state.editingProfileId = null;
     state.openMenuProfileId = null;
     state.loginProfileId = null;
+    state.addAccountModal = null;
+    syncAddAccountModal();
     cleanupPendingNewProfile();
     state.detailTab = initialTab || "accounts";
     writeNavHash(id, state.detailTab);
@@ -975,6 +980,8 @@
     state.editingProfileId = null;
     state.openMenuProfileId = null;
     state.loginProfileId = null;
+    state.addAccountModal = null;
+    syncAddAccountModal();
     cleanupPendingNewProfile();
     state.detailTab = "accounts";
     writeNavHash(null, "accounts");
@@ -1321,6 +1328,8 @@
         if (state.detailTab === "accounts") {
           stopActiveLogin();
           state.loginProfileId = null;
+          state.addAccountModal = null;
+          syncAddAccountModal();
           cleanupPendingNewProfile();
         }
         state.openMenuProfileId = null;
@@ -1773,61 +1782,80 @@
           </div>`
         : `<div class="row-subtitle">${esc(t("noHistory"))}</div>`;
 
-    const isVi = state.lang === "vi";
-    const addAccountModalHtml = state.addAccountModal?.runtimeId === rt.id
-      ? `<div id="add-account-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-account-modal-title">
-          <div class="modal-card add-account-modal-card">
-            <div class="modal-header add-account-modal-header">
-              <div class="add-account-title-wrap">
-                <div class="brand-icon add-account-brand">${brandIcon(rt.id)}</div>
-                <div>
-                  <h2 id="add-account-modal-title">${esc(t("addAccount"))}</h2>
-                  <div class="add-account-subtitle">${esc(rt.name)}</div>
-                </div>
-              </div>
-              <button id="stop-login-btn" class="btn btn-secondary btn-sm btn-icon-close" type="button" title="${esc(t("cancel"))}" aria-label="${esc(t("cancel"))}">
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-                </svg>
-              </button>
-            </div>
-            <div id="login-panel" class="add-account-body">
-              <div class="add-step-row">
-                <div class="add-step-info">
-                  <span class="add-step-num">1</span>
-                  <div class="add-step-text">
-                    <div class="add-step-title">${esc(isVi ? "Đăng nhập trên trình duyệt" : "Sign in in your browser")}</div>
-                    <span id="login-meta" class="login-panel-status" role="status" aria-live="polite">${esc(isVi ? "Mở trình duyệt sau 2 giây…" : "Opening browser in 2s…")}</span>
-                  </div>
-                </div>
-                <div id="login-url-bar" class="login-url-bar hidden"></div>
-              </div>
-              <div id="login-step-verify" class="add-step-block hidden">
-                <div class="add-step-label-row">
-                  <span class="add-step-num">2</span>
-                  <label for="login-code-input" class="add-step-title">${esc(isVi ? "Hoàn tất xác thực" : "Complete verification")}</label>
-                </div>
-                <form id="login-input-form" class="login-input-inline">
-                  <input id="login-code-input" class="rename-input mono" type="text" aria-label="Authorization code or callback URL" placeholder="${esc(t("pasteTokenPlaceholder"))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" writingsuggestions="false" />
-                  <button id="login-verify-btn" type="submit" class="btn btn-primary">${esc(t("verify"))}</button>
-                </form>
-              </div>
-              <details id="login-log-details" class="login-log-details hidden">
-                <summary>Show CLI output</summary>
-                <div id="login-console" class="console-output"></div>
-              </details>
-            </div>
-          </div>
-        </div>`
-      : "";
-
     return `<div class="section-card">
       <div class="section-header accounts-section-header">
         ${subTabsHtml}
         ${headerActionsHtml}
       </div>
       ${bodyHtml}
-    </div>${addAccountModalHtml}`;
+    </div>`;
+  }
+
+  function renderAddAccountModalMarkup(rt) {
+    const isVi = state.lang === "vi";
+    return `<div id="add-account-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-account-modal-title">
+      <div class="modal-card add-account-modal-card">
+        <div class="modal-header add-account-modal-header">
+          <div class="add-account-title-wrap">
+            <div class="brand-icon add-account-brand">${brandIcon(rt.id)}</div>
+            <div>
+              <h2 id="add-account-modal-title">${esc(t("addAccount"))}</h2>
+              <div class="add-account-subtitle">${esc(rt.name)}</div>
+            </div>
+          </div>
+          <button id="stop-login-btn" class="btn btn-secondary btn-sm btn-icon-close" type="button" title="${esc(t("cancel"))}" aria-label="${esc(t("cancel"))}">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+        <div id="login-panel" class="add-account-body">
+          <div class="add-step-row">
+            <div class="add-step-info">
+              <span class="add-step-num">1</span>
+              <div class="add-step-text">
+                <div class="add-step-title">${esc(isVi ? "Đăng nhập trên trình duyệt" : "Sign in in your browser")}</div>
+                <span id="login-meta" class="login-panel-status" role="status" aria-live="polite">${esc(isVi ? "Mở trình duyệt sau 2 giây…" : "Opening browser in 2s…")}</span>
+              </div>
+            </div>
+            <div id="login-url-bar" class="login-url-bar hidden"></div>
+          </div>
+          <div id="login-step-verify" class="add-step-block hidden">
+            <div class="add-step-label-row">
+              <span class="add-step-num">2</span>
+              <label for="login-code-input" class="add-step-title">${esc(isVi ? "Hoàn tất xác thực" : "Complete verification")}</label>
+            </div>
+            <form id="login-input-form" class="login-input-inline">
+              <input id="login-code-input" class="rename-input mono" type="text" aria-label="Authorization code or callback URL" placeholder="${esc(t("pasteTokenPlaceholder"))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" writingsuggestions="false" />
+              <button id="login-verify-btn" type="submit" class="btn btn-primary">${esc(t("verify"))}</button>
+            </form>
+          </div>
+          <details id="login-log-details" class="login-log-details hidden">
+            <summary>Show CLI output</summary>
+            <div id="login-console" class="console-output"></div>
+          </details>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function syncAddAccountModal() {
+    const host = document.getElementById("add-account-modal-host");
+    if (!host) return;
+    const modal = state.addAccountModal;
+    const rt = modal ? findRuntime(modal.runtimeId) : null;
+    const nextKey = modal && rt ? `${modal.runtimeId}:${modal.profileId}` : "";
+    if (host.dataset.modalKey === nextKey) return;
+    if (!nextKey) {
+      host.innerHTML = "";
+      host.dataset.modalKey = "";
+      syncModalScrollLock();
+      return;
+    }
+    host.innerHTML = renderAddAccountModalMarkup(rt);
+    host.dataset.modalKey = nextKey;
+    bindLoginUIEvents();
+    syncModalScrollLock();
   }
 
   function renderHistorySection(rt) {
@@ -1914,6 +1942,9 @@
       }
       const key = `addProfile:${rt.id}`;
       if (isPending(key)) return;
+      if (state.addAccountModal?.runtimeId === rt.id || state.activeLoginDelayTimer || state.activeLoginAbort) {
+        return;
+      }
       setPending(key);
       try {
         await cleanupPendingNewProfile();
@@ -1930,6 +1961,7 @@
         if (created?.id) {
           state.pendingNewProfile = { runtimeId: rt.id, profileId: created.id };
           state.addAccountModal = { runtimeId: rt.id, profileId: created.id };
+          syncAddAccountModal();
           renderDetail();
           runProfileLogin(rt.id, created.id, { delayMs: 2000 });
         } else {
@@ -2349,6 +2381,28 @@
       });
     });
 
+    if (!state.addAccountModal) {
+      bindLoginUIEvents();
+    }
+
+    document.getElementById("clear-history-btn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const restore = setButtonPending(btn, "");
+      try {
+        await apiJSON(`/api/login-history?runtime=${encodeURIComponent(rt.id)}`, {
+          method: "DELETE",
+        });
+        state.historyByRuntime.set(rt.id, []);
+        renderDetail();
+        showToast("Cleared login history");
+      } catch (err) {
+        restore();
+        showToast(err.message);
+      }
+    });
+  }
+
+  function bindLoginUIEvents() {
     let rawLoginToken = "";
     let autoVerifyTimer = null;
 
@@ -2426,6 +2480,7 @@
       stopActiveLogin();
       state.loginProfileId = null;
       state.addAccountModal = null;
+      syncAddAccountModal();
       cleanupPendingNewProfile();
       renderDetail();
     });
@@ -2478,22 +2533,6 @@
         showToast(err.message);
       }
     });
-
-    document.getElementById("clear-history-btn")?.addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
-      const restore = setButtonPending(btn, "");
-      try {
-        await apiJSON(`/api/login-history?runtime=${encodeURIComponent(rt.id)}`, {
-          method: "DELETE",
-        });
-        state.historyByRuntime.set(rt.id, []);
-        renderDetail();
-        showToast("Cleared login history");
-      } catch (err) {
-        restore();
-        showToast(err.message);
-      }
-    });
   }
 
   async function loadProfilesAndHistory(id, refresh = false) {
@@ -2520,9 +2559,15 @@
   }
 
   function stopActiveLogin() {
+    state.loginRunSeq += 1;
     if (state.activeLoginDelayTimer) {
       clearInterval(state.activeLoginDelayTimer);
       state.activeLoginDelayTimer = null;
+    }
+    if (typeof state.activeLoginDelayCancel === "function") {
+      const cancel = state.activeLoginDelayCancel;
+      state.activeLoginDelayCancel = null;
+      cancel();
     }
     if (state.activeLoginAbort) {
       state.activeLoginAbort.abort();
@@ -2604,6 +2649,7 @@
     }
     if (state.addAccountModal?.profileId === pending.profileId) {
       state.addAccountModal = null;
+      syncAddAccountModal();
     }
     const cached = state.profilesByRuntime.get(pending.runtimeId);
     if (cached && Array.isArray(cached.profiles)) {
@@ -2624,6 +2670,7 @@
 
   async function runProfileLogin(id, profileId, { delayMs = 0 } = {}) {
     stopActiveLogin();
+    const runSeq = state.loginRunSeq;
     const panelEl = document.getElementById("login-panel");
     const consoleEl = document.getElementById("login-console");
     const logDetailsEl = document.getElementById("login-log-details");
@@ -2654,26 +2701,34 @@
         state.lang === "vi" ? `Mở trình duyệt sau ${s} giây…` : `Opening browser in ${s}s…`;
       metaEl.textContent = formatCountdown(remaining);
       const cancelled = await new Promise((resolve) => {
-        const startedAt = Date.now();
-        state.activeLoginDelayTimer = setInterval(() => {
-          if (!state.addAccountModal || state.addAccountModal.profileId !== profileId) {
+        let settled = false;
+        const finish = (isCancelled) => {
+          if (settled) return;
+          settled = true;
+          if (state.activeLoginDelayTimer) {
             clearInterval(state.activeLoginDelayTimer);
             state.activeLoginDelayTimer = null;
-            resolve(true);
+          }
+          state.activeLoginDelayCancel = null;
+          resolve(isCancelled);
+        };
+        state.activeLoginDelayCancel = () => finish(true);
+        const startedAt = Date.now();
+        state.activeLoginDelayTimer = setInterval(() => {
+          if (runSeq !== state.loginRunSeq || !state.addAccountModal || state.addAccountModal.profileId !== profileId) {
+            finish(true);
             return;
           }
           const left = Math.ceil((delayMs - (Date.now() - startedAt)) / 1000);
           if (left <= 0) {
-            clearInterval(state.activeLoginDelayTimer);
-            state.activeLoginDelayTimer = null;
-            resolve(false);
+            finish(false);
           } else if (left !== remaining) {
             remaining = left;
             metaEl.textContent = formatCountdown(remaining);
           }
         }, 200);
       });
-      if (cancelled) return;
+      if (cancelled || runSeq !== state.loginRunSeq) return;
     }
 
     metaEl.textContent = state.lang === "vi" ? "Đang mở trình duyệt…" : "Starting sign-in…";
@@ -2688,6 +2743,7 @@
         body: JSON.stringify({ profileId }),
         signal: controller.signal,
       });
+      if (runSeq !== state.loginRunSeq) return;
       if (!res.ok || !res.body) {
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData.error || `HTTP ${res.status}`);
@@ -2698,7 +2754,7 @@
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done || runSeq !== state.loginRunSeq) break;
         buf += decoder.decode(value, { stream: true });
         const parts = buf.split("\n\n");
         buf = parts.pop() || "";
@@ -2745,6 +2801,26 @@
                   </svg>
                 </button>
               </div>`;
+            let openBusy = false;
+            urlBarEl.querySelector("a.login-open-btn")?.addEventListener("click", async (ev) => {
+              ev.preventDefault();
+              if (openBusy) return;
+              openBusy = true;
+              const u = ev.currentTarget.getAttribute("href") || payload.url;
+              try {
+                const win = window.open(u, "_blank", "noopener,noreferrer");
+                if (!win) {
+                  await apiJSON("/api/open-url", {
+                    method: "POST",
+                    body: JSON.stringify({ url: u }),
+                  });
+                }
+              } catch {
+                showToast("Unable to open browser");
+              } finally {
+                openBusy = false;
+              }
+            });
             urlBarEl.querySelector("button[data-copy-login-url]")?.addEventListener("click", async (ev) => {
               const u = ev.currentTarget.dataset.copyLoginUrl || "";
               try {
@@ -2792,6 +2868,7 @@
               }
               if (state.addAccountModal?.profileId === profileId) {
                 state.addAccountModal = null;
+                syncAddAccountModal();
               }
               metaEl.textContent = "Signed in";
               metaEl.classList.remove("hidden");
@@ -2822,6 +2899,7 @@
         }
       }
     } catch (err) {
+      if (runSeq !== state.loginRunSeq) return;
       if (state.pendingNewProfile?.profileId === profileId) {
         if (err.name !== "AbortError") {
           showToast(err.message || "Sign-in failed");
@@ -2844,9 +2922,13 @@
         }
       }
     } finally {
-      state.activeLoginAbort = null;
-      state.activeLoginId = null;
-      inputForm?.classList.add("hidden");
+      if (state.activeLoginAbort === controller) {
+        state.activeLoginAbort = null;
+      }
+      if (runSeq === state.loginRunSeq) {
+        state.activeLoginId = null;
+        inputForm?.classList.add("hidden");
+      }
     }
   }
 
@@ -3200,6 +3282,7 @@
       document.getElementById("auth-modal"),
       document.getElementById("security-modal"),
       document.getElementById("accounts-prefs-modal"),
+      document.getElementById("add-account-modal"),
     ].some((el) => el && !el.classList.contains("hidden"));
     document.body.classList.toggle("modal-open", anyOpen);
   }
@@ -3709,6 +3792,9 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if (state.addAccountModal) {
+        document.getElementById("stop-login-btn")?.click();
+      }
       closeRuntimeSwitcherModal();
       closeSettingsModal();
       if (state.openMenuProfileId) {

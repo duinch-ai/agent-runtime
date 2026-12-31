@@ -512,11 +512,12 @@ func PrepareProfileLoginOnHost(rt types.AgentRuntimeID, vaultDir, homeDir string
 	}
 	targetPath := ProfileAuthFilePath(rt, vaultDir)
 	if rt == types.RuntimeAntigravity {
-		// Never delete the live Antigravity host keychain before running `agy acp --login`:
+		// Never delete the live Antigravity host keychain before running `agy login`:
 		// Antigravity Desktop shares `gemini / antigravity-unified` and immediately signs out
 		// (canceling active tasks and Remote Control) if that entry disappears, and does not
-		// auto-recover when a token is written back later. `agy acp --login` initiates a fresh
-		// OAuth flow even while an existing account is signed in and updates the keychain in place.
+		// auto-recover when a token is written back later. `agy login` initiates a fresh
+		// OAuth flow even while an existing account is signed in and updates the keychain in place
+		// (unlike `agy acp --login`, which refuses when a unified session is active).
 		return nil
 	}
 	hostPath, err := HostAuthFilePath(rt, homeDir)

@@ -107,6 +107,7 @@ type Server struct {
 	activeTunnel *tunnel.Tunnel
 	tunnelURL    string
 	cfAccess     *cfAccessVerifier
+	openURLFunc  func(string) error
 	mux          *http.ServeMux
 }
 
@@ -121,6 +122,7 @@ func NewServer(svc *service.AgentRuntimeService, opts ...Options) *Server {
 		prefsPath:   filepath.Join(svc.Host.DataDirectory, "ui-prefs.json"),
 		loginInputs: make(map[string]io.WriteCloser),
 		cfAccess:    newCFAccessVerifier(),
+		openURLFunc: launchExternalBrowser,
 		mux:         http.NewServeMux(),
 	}
 	s.loadPrefs()
@@ -453,6 +455,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/runtimes/{id}/login", s.handleLoginRuntime)
 	s.mux.HandleFunc("POST /api/login/{loginId}/input", s.handleLoginInput)
 	s.mux.HandleFunc("GET /api/login/{loginId}/clipboard", s.handleLoginClipboard)
+	s.mux.HandleFunc("POST /api/open-url", s.handleOpenURL)
 	s.mux.HandleFunc("GET /api/runtimes/{id}/profiles", s.handleListProfiles)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/profiles", s.handleCreateProfile)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/profiles/capture", s.handleCaptureProfile)
@@ -2269,6 +2272,45 @@ func (s *Server) handleLoginClipboard(w http.ResponseWriter, r *http.Request) {
 		out = out[:8192]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"text": strings.TrimSpace(string(out))})
+}
+
+func launchExternalBrowser(targetURL string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", targetURL).Start()
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL).Start()
+	default:
+		return exec.Command("xdg-open", targetURL).Start()
+	}
+}
+
+func (s *Server) handleOpenURL(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRemote(r.RemoteAddr) || r.Header.Get("X-Forwarded-For") != "" {
+		writeError(w, http.StatusForbidden, "opening URLs is only allowed on localhost")
+		return
+	}
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	parsed, err := url.Parse(strings.TrimSpace(body.URL))
+	if err != nil || parsed == nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		writeError(w, http.StatusBadRequest, "invalid http/https URL")
+		return
+	}
+	opener := s.openURLFunc
+	if opener == nil {
+		opener = launchExternalBrowser
+	}
+	if err := opener(parsed.String()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"opened": true})
 }
 
 var ansiEscapeRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)

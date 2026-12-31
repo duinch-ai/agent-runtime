@@ -25,7 +25,7 @@ func AntigravityAcpAgent(permissionMode types.AgentPermissionMode, sealed *types
 	return AcpAgent{
 		Name:         "Antigravity",
 		Args:         args,
-		LoginCommand: "agy acp --login",
+		LoginCommand: "agy login",
 		HttpMcp:      true,
 		WorkingMode:  workingMode,
 	}
