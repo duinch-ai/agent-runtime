@@ -885,7 +885,7 @@ func (s *AgentProfileStore) SyncLimits(rt types.AgentRuntimeID, profileID string
 
 func isQuotaExhausted(limits []types.AgentUsageLimit, nowUnix int64) bool {
 	for _, lim := range limits {
-		if lim.UsedPercent >= 100 {
+		if lim.UsedPercent >= 99.5 {
 			if lim.ResetsAt > 0 && nowUnix >= lim.ResetsAt {
 				continue
 			}
