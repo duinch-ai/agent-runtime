@@ -57,7 +57,7 @@
       active: "Active",
       signIn: "Sign in",
       reSignIn: "Re-sign in",
-      rename: "Rename",
+      rename: "Add label",
       delete: "Delete",
       save: "Save",
       cancel: "Cancel",
@@ -116,7 +116,7 @@
       active: "Đang dùng",
       signIn: "Đăng nhập",
       reSignIn: "Đăng nhập lại",
-      rename: "Đổi tên",
+      rename: "Thêm nhãn",
       delete: "Xoá",
       save: "Lưu",
       cancel: "Huỷ",
@@ -2159,7 +2159,7 @@
             if (idx >= 0) state.runtimes[idx] = data.runtime;
           }
           await loadProfilesAndHistory(rt.id);
-          showToast(label ? `Renamed to "${label}"` : "Reset profile name");
+          showToast(label ? `Label set to "${label}"` : "Cleared label");
         } catch (err) {
           restore();
           if (input) input.disabled = false;
