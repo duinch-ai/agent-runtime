@@ -46,6 +46,50 @@ html {
   scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
+/* Slim OLED scrollbar: fixed 8px track so content width never shifts;
+   thumb expands visually from 4px (normal) to 6px (hover/focus/active) inside the same track. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+*:hover::-webkit-scrollbar-thumb,
+*:focus::-webkit-scrollbar-thumb,
+*:focus-within::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.24);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.36);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: rgba(255, 255, 255, 0.48);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
 body.modal-open {
   overflow: hidden;
   overscroll-behavior: contain;
