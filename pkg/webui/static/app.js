@@ -1518,18 +1518,23 @@
     const isSysActive = activeId === "default";
     const canLogin = rt.installed && Boolean(rt.loginCommand);
 
-    const renderProfileTitle = (profileId, currentLabel, badgesHtml, isActive = false) => {
+    // Title always shows the login email (account); the user-entered label is a separate optional chip.
+    const renderProfileTitle = (profileId, currentLabel, badgesHtml, isActive = false, titleText = "") => {
       if (state.editingProfileId === profileId) {
         return `<form class="inline-rename-form" data-rename-form="${esc(profileId)}">
-          <input class="rename-input" type="text" value="${esc(currentLabel)}" placeholder="Account name or email" />
+          <input class="rename-input" type="text" value="${esc(currentLabel)}" placeholder="Label (optional)" />
           <button type="submit" class="btn btn-primary btn-sm">Save</button>
           <button type="button" class="btn btn-secondary btn-sm" data-cancel-rename="1">Cancel</button>
         </form>`;
       }
+      const title = titleText || currentLabel;
+      const labelChip = currentLabel && currentLabel !== title
+        ? `<span class="pill pill-label" title="Label">${esc(currentLabel)}</span>`
+        : "";
       return `<div class="profile-title-line">
         ${isActive ? `<span class="active-dot" aria-hidden="true"></span>` : ""}
-        <span class="profile-name">${esc(currentLabel)}</span>
-        ${badgesHtml}
+        <span class="profile-name">${esc(title)}</span>
+        ${badgesHtml}${labelChip}
       </div>`;
     };
 
@@ -1589,8 +1594,9 @@
     if (profiles.length === 0 || isSysActive) {
       const sysSignedIn = rt.auth?.status === "signed-in";
       const sysLabel = profState?.systemLabel || (isSysActive && rt.activeProfileLabel) || "System Default";
+      const sysUserLabel = profState?.systemLabel || "";
       const sysMeta = sysSignedIn
-        ? [rt.auth?.account, rt.auth?.billing && rt.auth.billing !== "unknown" ? rt.auth.billing : ""].filter(Boolean).join(" · ") || "Signed in"
+        ? [rt.auth?.billing && rt.auth.billing !== "unknown" ? rt.auth.billing : ""].filter(Boolean).join(" · ") || "Signed in"
         : "Not signed in";
       const sysLimits = (profState?.systemLimits && profState.systemLimits.length)
         ? profState.systemLimits
@@ -1606,7 +1612,7 @@
       rows.push(`<div class="profile-item ${isSysActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingInSys ? "login-open" : ""} ${isSysPending ? "is-pending" : ""}">
         <div class="profile-row-main">
           <div class="profile-info">
-            ${renderProfileTitle("default", sysLabel === "System Default" && isEditingSys ? "" : sysLabel, sysBadges, isSysActive)}
+            ${renderProfileTitle("default", sysUserLabel, sysBadges, isSysActive, (sysSignedIn && rt.auth?.account) || sysLabel)}
             <div class="profile-meta">${esc(sysMeta)}</div>
           </div>
           ${
@@ -1637,7 +1643,6 @@
           ? `<span class="pill pill-warn">Signed out</span>`
           : "";
       const metaParts = [];
-      if (p.account && p.account !== p.label) metaParts.push(p.account);
       if (p.billing && p.billing !== "unknown") {
         metaParts.push(p.billing === "subscription" ? "Sub" : p.billing);
       }
@@ -1666,7 +1671,7 @@
       rows.push(`<div class="profile-item ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingIn ? "login-open" : ""} ${isProfPending ? "is-pending" : ""}" data-profile-id="${esc(p.id)}" ${canDrag ? `draggable="true"` : ""}>
         <div class="profile-row-main">
           <div class="profile-info">
-            ${renderProfileTitle(p.id, p.label, profBadges, isActive)}
+            ${renderProfileTitle(p.id, p.label || "", `${priorityPill}${authPill}`, isActive, p.account || p.label)}
             ${metaParts.length ? `<div class="profile-meta">${esc(metaParts.join(" · "))}</div>` : ""}
           </div>
           ${
@@ -1946,7 +1951,7 @@
           if (idx >= 0) state.runtimes[idx] = data.runtimeView;
         }
         if (data.switchedTo) {
-          showToast(`Auto-switched to ${data.switchedTo.label}`);
+          showToast(`Auto-switched to ${data.switchedTo.account || data.switchedTo.label}`);
         } else {
           showToast(nextEnabled ? "Smart sort enabled" : "Manual sort unlocked");
         }
@@ -1982,7 +1987,7 @@
           if (idx >= 0) state.runtimes[idx] = data.runtimeView;
         }
         if (data.switchedTo) {
-          showToast(`Auto-switched to ${data.switchedTo.label}`);
+          showToast(`Auto-switched to ${data.switchedTo.account || data.switchedTo.label}`);
         } else {
           showToast(nextEnabled ? "Auto switch enabled" : "Auto switch disabled");
         }
@@ -3004,7 +3009,7 @@
             const idx = state.runtimes.findIndex((r) => r.id === rt.id);
             if (idx >= 0) state.runtimes[idx] = data.runtimeView;
           }
-          showToast(data.switchedTo ? `Auto-switched to ${data.switchedTo.label}` : (nextEnabled ? "Smart sort enabled" : "Manual sort unlocked"));
+          showToast(data.switchedTo ? `Auto-switched to ${(data.switchedTo.account || data.switchedTo.label)}` : (nextEnabled ? "Smart sort enabled" : "Manual sort unlocked"));
         } catch (err) {
           showToast(err.message);
         } finally {
@@ -3036,7 +3041,7 @@
             const idx = state.runtimes.findIndex((r) => r.id === rt.id);
             if (idx >= 0) state.runtimes[idx] = data.runtimeView;
           }
-          showToast(data.switchedTo ? `Auto-switched to ${data.switchedTo.label}` : (nextEnabled ? "Auto switch enabled" : "Auto switch disabled"));
+          showToast(data.switchedTo ? `Auto-switched to ${(data.switchedTo.account || data.switchedTo.label)}` : (nextEnabled ? "Auto switch enabled" : "Auto switch disabled"));
         } catch (err) {
           showToast(err.message);
         } finally {

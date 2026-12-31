@@ -99,6 +99,10 @@ func (s *AgentProfileStore) Load() error {
 		if p.ConfigDir == "" {
 			p.ConfigDir = s.profileDir(p.Runtime, p.ID)
 		}
+		// Legacy data stored the login email as the label; keep email in Account and drop the duplicate label.
+		if p.Account != "" && strings.EqualFold(strings.TrimSpace(p.Label), p.Account) {
+			p.Label = ""
+		}
 		// Antigravity accounts only exist as independent accounts when they own a vault copy of the keychain
 		// credentials. Without one, any stored limits were copied from whichever account was active at the time.
 		if p.Runtime == types.RuntimeAntigravity && !p.HasSnapshot {
@@ -328,7 +332,7 @@ func (s *AgentProfileStore) Update(rt types.AgentRuntimeID, profileID string, re
 	}
 	if req.Label != nil {
 		label := strings.TrimSpace(*req.Label)
-		if label == "" {
+		if label == "" && s.profiles[idx].Account == "" {
 			s.mu.Unlock()
 			return types.AgentLoginProfile{}, errors.New("profile label cannot be empty")
 		}
@@ -459,10 +463,11 @@ func (s *AgentProfileStore) CaptureCurrent(rt types.AgentRuntimeID, req types.Ca
 		}
 		saved = cloneProfile(*p)
 	} else {
+		// Label is the user's optional nickname; the login email lives in Account and is never used as a label.
 		label := strings.TrimSpace(req.Label)
 		if label == "" {
 			if res.Account != "" {
-				label = res.Account
+				label = ""
 			} else {
 				count := 0
 				for i := range s.profiles {
@@ -506,7 +511,7 @@ func (s *AgentProfileStore) CaptureCurrent(rt types.AgentRuntimeID, req types.Ca
 		ID:          randomHex(8),
 		Runtime:     rt,
 		ProfileID:   saved.ID,
-		ProfileName: saved.Label,
+		ProfileName: ProfileDisplayName(saved),
 		Event:       types.LoginEventProfileCaptured,
 		AuthStatus:  types.AuthSignedIn,
 		Account:     saved.Account,
@@ -675,7 +680,7 @@ func (s *AgentProfileStore) Logout(rt types.AgentRuntimeID, profileID string) er
 	p := &s.profiles[idx]
 	snapDir := p.SnapshotDir
 	prevAcc := p.Account
-	label := p.Label
+	label := ProfileDisplayName(*p)
 	isActive := activeID == p.ID
 
 	p.HasSnapshot = false
@@ -1063,7 +1068,7 @@ func (s *AgentProfileStore) sortProfilesOptimalLocked(rt types.AgentRuntimeID) {
 		if pa != pb {
 			return pa < pb
 		}
-		return strings.ToLower(a.Label) < strings.ToLower(b.Label)
+		return strings.ToLower(ProfileDisplayName(a)) < strings.ToLower(ProfileDisplayName(b))
 	})
 	s.profiles = append(others, rtProfiles...)
 }
@@ -1213,14 +1218,14 @@ func (s *AgentProfileStore) Switch(rt types.AgentRuntimeID, profileID string) (*
 		// Switching without stored credentials would only relabel the active account while agy keeps
 		// using the previous login, so refuse and ask for a sign-in instead.
 		if targetProf, ok := s.Get(rt, profileID); ok && !targetProf.HasSnapshot {
-			return nil, fmt.Errorf("%s has no saved credentials yet; use Re-sign in to link it", targetProf.Label)
+			return nil, fmt.Errorf("%s has no saved credentials yet; use Re-sign in to link it", ProfileDisplayName(targetProf))
 		}
 	}
 	if profileID != "" && profileID != types.SystemDefaultProfileID && SupportsHostVault(rt) {
 		if targetProf, ok := s.Get(rt, profileID); ok && targetProf.HasSnapshot && targetProf.SnapshotDir != "" {
 			s.autoBackupHostBeforeSwitch(rt, targetProf.ID, targetProf.Fingerprint, targetProf.SnapshotDir)
 			if err := LinkProfileToHost(rt, targetProf.SnapshotDir, s.HomeDir); err != nil {
-				return nil, fmt.Errorf("link credentials for %s: %w", targetProf.Label, err)
+				return nil, fmt.Errorf("link credentials for %s: %w", ProfileDisplayName(targetProf), err)
 			}
 			linked = true
 		}
@@ -1269,7 +1274,7 @@ func (s *AgentProfileStore) Switch(rt types.AgentRuntimeID, profileID string) (*
 		cp := cloneProfile(s.profiles[idx])
 		cp.Active = true
 		target = &cp
-		profileName = cp.Label
+		profileName = ProfileDisplayName(cp)
 		account = cp.Account
 		authStatus = cp.AuthStatus
 		billing = cp.Billing
@@ -1323,7 +1328,7 @@ func (s *AgentProfileStore) Delete(rt types.AgentRuntimeID, profileID string) er
 		ID:          randomHex(8),
 		Runtime:     rt,
 		ProfileID:   removed.ID,
-		ProfileName: removed.Label,
+		ProfileName: ProfileDisplayName(removed),
 		Event:       types.LoginEventProfileDeleted,
 		Account:     removed.Account,
 		Timestamp:   time.Now().UTC().Format(time.RFC3339),
@@ -1385,7 +1390,7 @@ func (s *AgentProfileStore) SyncAuth(rt types.AgentRuntimeID, profileID string, 
 		}
 		p := &s.profiles[idx]
 		histProfileID = p.ID
-		profileName = p.Label
+		profileName = ProfileDisplayName(*p)
 		prevStatus = p.AuthStatus
 		prevAccount = p.Account
 		if auth.Status != types.AuthUnknown && p.AuthStatus != auth.Status {
@@ -1692,8 +1697,8 @@ func (s *AgentProfileStore) autoBackupHostBeforeSwitch(rt types.AgentRuntimeID, 
 		}
 	} else {
 		// Host has an unsaved account! Auto-capture it so it is never overwritten/lost.
-		label := hostInfo.Account
-		if label == "" {
+		label := ""
+		if hostInfo.Account == "" {
 			label = "Previous Account"
 		}
 		_, _, _ = s.CaptureCurrent(rt, types.CaptureLoginProfileRequest{
@@ -1804,4 +1809,12 @@ func isSubpath(base, target string) bool {
 		return false
 	}
 	return rel != "." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != ".."
+}
+
+// ProfileDisplayName returns the login email when known, falling back to the user label.
+func ProfileDisplayName(p types.AgentLoginProfile) string {
+	if p.Account != "" {
+		return p.Account
+	}
+	return p.Label
 }

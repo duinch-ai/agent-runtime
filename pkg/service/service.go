@@ -261,7 +261,7 @@ func (s *AgentRuntimeService) statusUncached(ctx context.Context, id types.Agent
 	activeProfLabel := ""
 	if activeProf != nil {
 		activeProfID = activeProf.ID
-		activeProfLabel = activeProf.Label
+		activeProfLabel = discovery.ProfileDisplayName(*activeProf)
 	} else {
 		activeProfLabel = s.Profiles.SystemLabel(id)
 	}

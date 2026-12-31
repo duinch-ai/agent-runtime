@@ -1964,7 +1964,7 @@ func (s *Server) handleLoginRuntime(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "profile not found: "+targetProfileID)
 			return
 		}
-		profileName = prof.Label
+		profileName = discovery.ProfileDisplayName(prof)
 	} else {
 		targetProfileID = types.SystemDefaultProfileID
 	}
