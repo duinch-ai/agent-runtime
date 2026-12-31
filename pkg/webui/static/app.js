@@ -305,11 +305,18 @@
     editingProfileId: null,
     openMenuProfileId: null,
     loginProfileId: null,
-    detailTab: "overview",
+    pendingNewProfile: null,
+    addAccountModal: null,
+    detailTab: "accounts",
     accountsSubTab: "list",
     activeTestAbort: null,
     activeLoginAbort: null,
     activeLoginId: null,
+    activeLoginDelayTimer: null,
+    loginAuthUrl: "",
+    loginInitialClipboard: "",
+    loginLastAutoClip: "",
+    applyActiveLoginToken: null,
   };
 
   const pickerEl = document.querySelector("agent-model-picker");
@@ -593,7 +600,6 @@
     const activeLimits = limits.filter((l) => !isLimitUnavailable(l));
     if (!activeLimits.length) return "";
     const expanded = Boolean(runtimeId && state.limitsExpandedByRuntime.has(runtimeId));
-    const visible = expanded ? activeLimits : activeLimits.slice(0, 2);
     const moreCount = activeLimits.length - 2;
     const toggleLabel = expanded
       ? t("less")
@@ -607,9 +613,9 @@
             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>`
         : "";
-    return `<div class="limits-stack">
-      ${visible
-        .map((l) => {
+    return `<div class="limits-stack ${expanded ? "is-expanded" : ""}">
+      ${activeLimits
+        .map((l, idx) => {
           const pct = limitPct(l);
           const label = normalizeLimitLabel(l);
           const reset = formatResetTime(l.resetsAt);
@@ -617,7 +623,8 @@
             showReset && reset.short
               ? `<span class="limit-reset" title="${esc(reset.full)}">${esc(reset.short)}</span>`
               : "";
-          return `<div class="limit-item ${showReset ? "with-reset" : ""}" ${reset.full ? `title="${esc(reset.full)}"` : ""}>
+          const extraClass = idx >= 2 ? " limit-extra" : "";
+          return `<div class="limit-item ${showReset ? "with-reset" : ""}${extraClass}" ${reset.full ? `title="${esc(reset.full)}"` : ""}>
             <span>${esc(label)}</span>
             <div class="limit-bar"><div class="limit-fill ${fanToneClass(pct)}" style="width:${pct}%"></div></div>
             <span class="limit-pct">${pct}%</span>
@@ -911,17 +918,17 @@
 
   function readNavHash() {
     const raw = (window.location.hash || "").replace(/^#\/?/, "");
-    if (!raw) return { id: null, tab: "overview" };
+    if (!raw) return { id: null, tab: "accounts" };
     const [idPart, tabPart] = raw.split("/");
     return {
       id: idPart ? decodeURIComponent(idPart) : null,
-      tab: tabPart ? decodeURIComponent(tabPart) : "overview",
+      tab: tabPart ? decodeURIComponent(tabPart) : "accounts",
     };
   }
 
   function writeNavHash(id, tab) {
     const nextHash = id
-      ? `#${encodeURIComponent(id)}${tab && tab !== "overview" ? `/${encodeURIComponent(tab)}` : ""}`
+      ? `#${encodeURIComponent(id)}${tab && tab !== "accounts" ? `/${encodeURIComponent(tab)}` : ""}`
       : "";
     if (nextHash) {
       if (window.location.hash !== nextHash) {
@@ -932,13 +939,14 @@
     }
   }
 
-  function openDetail(id, initialTab = "overview") {
+  function openDetail(id, initialTab = "accounts") {
     state.selectedId = id;
     state.showAddProfile = false;
     state.editingProfileId = null;
     state.openMenuProfileId = null;
     state.loginProfileId = null;
-    state.detailTab = initialTab || "overview";
+    cleanupPendingNewProfile();
+    state.detailTab = initialTab || "accounts";
     writeNavHash(id, state.detailTab);
     document.getElementById("settings-view")?.classList.add("hidden");
     document.getElementById("sidebar-settings-btn")?.classList.remove("active");
@@ -967,8 +975,9 @@
     state.editingProfileId = null;
     state.openMenuProfileId = null;
     state.loginProfileId = null;
-    state.detailTab = "overview";
-    writeNavHash(null, "overview");
+    cleanupPendingNewProfile();
+    state.detailTab = "accounts";
+    writeNavHash(null, "accounts");
     detailView.classList.add("hidden");
     listView.classList.remove("hidden");
     renderList();
@@ -1154,7 +1163,6 @@
     const accountCount = profListForTabs.length + (profListForTabs.length === 0 || activeProfForTabs === "default" ? 1 : 0);
 
     const tabs = [
-      { id: "overview", label: t("tabOverview") },
       { id: "accounts", label: t("tabAccounts"), count: accountCount },
     ];
     if (isSignedIn) {
@@ -1166,7 +1174,7 @@
     }
     tabs.push({ id: "details", label: t("more") });
     if (!tabs.some((t) => t.id === state.detailTab)) {
-      state.detailTab = "overview";
+      state.detailTab = "accounts";
     }
     const activeTab = state.detailTab;
 
@@ -1183,32 +1191,11 @@
 
     const isRechecking = isPending(`recheck:${rt.id}`);
     let tabBodyHtml = "";
-    if (activeTab === "overview") {
-      tabBodyHtml = `<div class="section-card">
-        <div class="section-header">
-          <h2 class="section-title">${esc(t("envStatus"))}</h2>
-          <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
-            ${installActionHtml}
-            <button id="detail-recheck-btn" class="btn btn-secondary btn-sm btn-icon-sq" type="button" title="${esc(t("recheck"))}" aria-label="${esc(t("recheck"))}" ${isRechecking ? "disabled" : ""}>${refreshIconSvg(isRechecking)}</button>
-          </div>
-        </div>
-        <div class="kv-grid">
-          <div class="kv-label">${esc(t("status"))}</div>
-          <div class="kv-value">${rt.installed ? `<span class="pill pill-success">${esc(t("installed"))}</span>` : `<span class="pill pill-danger">${esc(t("notInstalled"))}</span>`}</div>
-          <div class="kv-label">${esc(t("account"))}</div>
-          <div class="kv-value">${renderAuthValue(rt.auth)}</div>
-          ${(rt.limits || []).length ? `<div class="kv-label">${esc(t("usage"))}</div><div class="kv-value">${renderLimits(rt.limits, { showReset: true, runtimeId: rt.id })}</div>` : ""}
-        </div>
-        ${diagsHtml}
-        <div id="install-console" class="console-output hidden"></div>
-        <div id="install-meta" class="console-meta hidden"></div>
-      </div>`;
-    } else if (activeTab === "accounts") {
+    if (activeTab === "accounts") {
       tabBodyHtml = `${renderProfilesSection(rt)}`;
     } else if (activeTab === "models" && isSignedIn) {
       tabBodyHtml = `<div class="section-card">
-        <div class="section-header">
-          <h2 class="section-title">${esc(t("availableModels", { count: models.length }))}</h2>
+        <div class="section-header section-header-actions-only">
           <button id="load-models-btn" class="btn btn-secondary btn-sm btn-icon-sq" type="button" title="${esc(t("refresh"))}" aria-label="${esc(t("refresh"))}" ${!rt.installed || isLoadingModels ? "disabled" : ""}>
             ${refreshIconSvg(isLoadingModels)}
           </button>
@@ -1217,10 +1204,7 @@
       </div>`;
     } else if (activeTab === "config" && isSignedIn) {
       tabBodyHtml = `<div class="section-card">
-        <div class="section-header">
-          <h2 class="section-title">Configuration</h2>
-          ${rt.isPlugin ? `<button id="remove-acp-btn" class="btn btn-danger btn-sm" type="button">Remove agent</button>` : ""}
-        </div>
+        ${rt.isPlugin ? `<div class="section-header section-header-actions-only"><button id="remove-acp-btn" class="btn btn-danger btn-sm" type="button">Remove agent</button></div>` : ""}
         <label class="field">
           <span>Permission mode</span>
           <select id="perm-mode-select">
@@ -1233,17 +1217,14 @@
           <span>Custom binary path override (absolute path)</span>
           <div class="inline-input">
             <input id="binary-path-input" class="mono" value="${esc(rt.configuredBinaryPath || "")}" placeholder="/usr/local/bin/..." />
-            <button id="save-binary-btn" class="btn btn-secondary btn-sm" type="button">Save</button>
-            ${rt.configuredBinaryPath ? `<button id="clear-binary-btn" class="btn btn-secondary btn-sm" type="button">Clear</button>` : ""}
+            <button id="save-binary-btn" class="btn btn-secondary" type="button">Save</button>
+            ${rt.configuredBinaryPath ? `<button id="clear-binary-btn" class="btn btn-secondary" type="button">Clear</button>` : ""}
           </div>
         </div>
       </div>`;
     } else if (activeTab === "test" && isSignedIn) {
       tabBodyHtml = `<div class="section-card">
-        <div class="section-header">
-          <h2 class="section-title">Quick Test (Read-Only + MCP Tool Bridge)</h2>
-        </div>
-        <div class="field-row">
+        <div class="field-row field-row-test">
           <label class="field">
             <span>Model</span>
             <select id="test-model-select">${modelOptions}</select>
@@ -1253,13 +1234,13 @@
             <select id="test-reasoning-select">${reasoningOptions}</select>
           </label>
         </div>
-        <label class="field">
-          <span>Prompt</span>
-          <input id="test-prompt-input" value="Call get_host_status and summarize in one short sentence." />
-        </label>
-        <div style="display:flex; gap:8px; margin-top:4px;">
-          <button id="run-test-btn" class="btn btn-primary btn-sm" type="button" ${!canToggle ? "disabled" : ""}>Run test</button>
-          <button id="stop-test-btn" class="btn btn-secondary btn-sm hidden" type="button">Stop</button>
+        <div class="field">
+          <label for="test-prompt-input" class="field-label">Prompt</label>
+          <div class="prompt-action-row">
+            <input id="test-prompt-input" value="Call get_host_status and summarize in one short sentence." />
+            <button id="run-test-btn" class="btn btn-primary" type="button" ${!canToggle ? "disabled" : ""}>Run test</button>
+            <button id="stop-test-btn" class="btn btn-secondary hidden" type="button">Stop</button>
+          </div>
         </div>
         <div id="test-console" class="console-output hidden"></div>
         <div id="test-meta" class="console-meta hidden"></div>
@@ -1267,10 +1248,9 @@
     } else if (activeTab === "details") {
       const loginCmd = rt.effectiveLoginCommand || rt.loginCommand || "";
       tabBodyHtml = `<div class="section-card">
-        <div class="section-header">
-          <h2 class="section-title">${esc(t("more"))}</h2>
-        </div>
         <div class="kv-grid">
+          <div class="kv-label">${esc(t("status"))}</div>
+          <div class="kv-value">${rt.installed ? `<span class="pill pill-success">${esc(t("installed"))}</span>` : `<span class="pill pill-danger">${esc(t("notInstalled"))}</span>`}</div>
           <div class="kv-label">${esc(t("version"))}</div>
           <div class="kv-value mono">${esc(rt.version || "—")}${rt.testedVersion ? ` <span class="row-subtitle">(tested: v${esc(rt.testedVersion)})</span>` : ""}</div>
           <div class="kv-label">${esc(t("binaryPath"))}</div>
@@ -1302,6 +1282,8 @@
           </div>
           <div class="detail-actions">
             ${renderHealthPill(rt)}
+            ${installActionHtml}
+            <button id="detail-recheck-btn" class="btn btn-secondary btn-sm btn-icon-sq" type="button" title="${esc(t("recheck"))}" aria-label="${esc(t("recheck"))}" ${isRechecking ? "disabled" : ""}>${refreshIconSvg(isRechecking)}</button>
             ${
               rt.isPlugin && !isSignedIn
                 ? `<button id="remove-acp-btn" class="btn btn-danger btn-sm" type="button">Remove</button>`
@@ -1321,6 +1303,9 @@
 
       ${tabsHtml}
       <div class="detail-tab-panel" role="tabpanel">
+        ${diagsHtml}
+        <div id="install-console" class="console-output hidden"></div>
+        <div id="install-meta" class="console-meta hidden"></div>
         ${tabBodyHtml}
       </div>
     `;
@@ -1336,22 +1321,14 @@
         if (state.detailTab === "accounts") {
           stopActiveLogin();
           state.loginProfileId = null;
+          cleanupPendingNewProfile();
         }
         state.openMenuProfileId = null;
         state.editingProfileId = null;
         state.detailTab = next;
         writeNavHash(rt.id, next);
         renderDetail();
-        if (next === "overview") {
-          try {
-            const refreshed = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}`);
-            const idx = state.runtimes.findIndex((r) => r.id === rt.id);
-            if (idx >= 0) state.runtimes[idx] = refreshed;
-            if (state.selectedId === rt.id) renderDetail();
-          } catch {
-            // Non-fatal cached overview sync
-          }
-        } else if (next === "accounts") {
+        if (next === "accounts") {
           loadProfilesAndHistory(rt.id, true);
         } else if (next === "models" && isSignedIn && !state.modelsByRuntime.has(rt.id) && !state.loadingModels.has(rt.id)) {
           loadModels(rt.id, false);
@@ -1514,7 +1491,8 @@
   function renderProfilesSection(rt) {
     const profState = state.profilesByRuntime.get(rt.id);
     const activeId = profState?.activeProfileId || rt.activeProfileId || "default";
-    const profiles = profState?.profiles || rt.profiles || [];
+    const pendingId = state.pendingNewProfile?.runtimeId === rt.id ? state.pendingNewProfile.profileId : null;
+    const profiles = (profState?.profiles || rt.profiles || []).filter((p) => p.id !== pendingId);
     const isSysActive = activeId === "default";
     const canLogin = rt.installed && Boolean(rt.loginCommand);
 
@@ -1574,16 +1552,19 @@
       </div>`;
     };
 
+    const renderInlineLoginActions = () => `<div id="login-url-bar" class="login-url-bar hidden"></div>
+      <button id="stop-login-btn" class="btn btn-secondary btn-sm btn-icon-close" type="button" title="${esc(t("cancel"))}" aria-label="${esc(t("cancel"))}">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>`;
+
     const renderInlineLoginPanel = () => `<div id="login-panel" class="login-panel login-panel-inline">
-      <div class="login-one-row">
-        <div id="login-url-bar" class="login-url-bar hidden"></div>
-        <form id="login-input-form" class="login-input-inline hidden">
-          <input id="login-code-input" class="rename-input mono" type="text" aria-label="Authorization code or callback URL" placeholder="${esc(t("pasteTokenPlaceholder"))}" autocomplete="off" spellcheck="false" />
-          <button id="login-verify-btn" type="submit" class="btn btn-primary btn-sm">${esc(t("verify"))}</button>
-        </form>
-        <span id="login-meta" class="login-panel-status" role="status" aria-live="polite">${esc(t("loading"))}</span>
-        <button id="stop-login-btn" class="btn btn-secondary btn-sm" type="button" aria-label="Cancel sign-in">${esc(t("cancel"))}</button>
-      </div>
+      <form id="login-input-form" class="login-input-inline hidden">
+        <input id="login-code-input" class="rename-input mono" type="text" aria-label="Authorization code or callback URL" placeholder="${esc(t("pasteTokenPlaceholder"))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" writingsuggestions="false" />
+        <button id="login-verify-btn" type="submit" class="btn btn-primary btn-sm">${esc(t("verify"))}</button>
+      </form>
+      <span id="login-meta" class="login-panel-status" role="status" aria-live="polite">${esc(t("loading"))}</span>
       <details id="login-log-details" class="login-log-details hidden">
         <summary>Show CLI output</summary>
         <div id="login-console" class="console-output"></div>
@@ -1602,10 +1583,10 @@
         ? profState.systemLimits
         : (isSysActive && rt.limits?.length ? rt.limits : []);
       const sysLimitsHtml = sysLimits.length ? `<div class="profile-limits">${renderLimits(sysLimits, { showReset: true, runtimeId: `${rt.id}:default` })}</div>` : "";
-      const sysBadges = `${!sysSignedIn ? `<span class="pill pill-warn">Signed out</span>` : ""}`;
       const isEditingSys = state.editingProfileId === "default";
       const isMenuOpen = state.openMenuProfileId === "default";
       const isLoggingInSys = state.loginProfileId === "default";
+      const sysBadges = `${!sysSignedIn && !isLoggingInSys ? `<span class="pill pill-warn">Signed out</span>` : ""}`;
       const sysPendingKey = `profile:${rt.id}:default`;
       const isSysPending = isPending(sysPendingKey);
       const sysPendingLabel = state.pendingLabels.get(sysPendingKey) || t("loading");
@@ -1619,9 +1600,10 @@
             !isEditingSys
               ? `<div class="profile-actions">
                   ${isSysPending ? `<span class="pending-pill">${spinnerHtml()}${esc(sysPendingLabel)}</span>` : ""}
-                  ${!isSysPending && isSysActive ? `<span class="btn btn-sm btn-active-state">Active</span>` : ""}
+                  ${!isSysPending && isLoggingInSys ? renderInlineLoginActions() : ""}
+                  ${!isSysPending && !isLoggingInSys && isSysActive ? `<span class="btn btn-sm btn-active-state">Active</span>` : ""}
                   ${!isSysPending && !sysSignedIn && canLogin && !isLoggingInSys ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="default">Sign in</button>` : ""}
-                  ${!isSysPending ? renderMoreMenu("default", { isSignedIn: sysSignedIn, isSystem: true }) : ""}
+                  ${!isSysPending && !isLoggingInSys ? renderMoreMenu("default", { isSignedIn: sysSignedIn, isSystem: true }) : ""}
                 </div>`
               : ""
           }
@@ -1638,8 +1620,11 @@
       const p = profiles[pIdx];
       const isActive = activeId === p.id;
       const isSignedIn = p.authStatus === "signed-in" || p.hasSnapshot;
+      const isEditing = state.editingProfileId === p.id;
+      const isMenuOpen = state.openMenuProfileId === p.id;
+      const isLoggingIn = state.loginProfileId === p.id;
       const authPill =
-        !isSignedIn
+        !isSignedIn && !isLoggingIn
           ? `<span class="pill pill-warn">Signed out</span>`
           : "";
       const metaParts = [];
@@ -1649,13 +1634,10 @@
       if (p.lastUsedAt) metaParts.push(formatCompactTime(p.lastUsedAt));
       const profLimits = (p.limits && p.limits.length) ? p.limits : (isActive && rt.limits?.length ? rt.limits : []);
       const limitsHtml = profLimits.length ? `<div class="profile-limits">${renderLimits(profLimits, { showReset: true, runtimeId: `${rt.id}:${p.id}` })}</div>` : "";
-      const isEditing = state.editingProfileId === p.id;
-      const isMenuOpen = state.openMenuProfileId === p.id;
-      const isLoggingIn = state.loginProfileId === p.id;
       const profPendingKey = `profile:${rt.id}:${p.id}`;
       const isProfPending = isPending(profPendingKey);
       const profPendingLabel = state.pendingLabels.get(profPendingKey) || t("loading");
-      const priorityPill = autoSwitch ? `<span class="pill pill-priority">#${pIdx + 1}</span>` : "";
+      const priorityPill = autoSwitch && !(isLoggingIn && !isSignedIn) ? `<span class="pill pill-priority">#${pIdx + 1}</span>` : "";
       const profBadges = `${priorityPill}${authPill}`;
       const canDrag = !smartSort && !isReordering && !isProfPending && profiles.length > 1 && !isEditing && !isLoggingIn;
       const dragHandleBtn = canDrag
@@ -1668,28 +1650,35 @@
           </button>`
         : "";
 
-      rows.push(`<div class="profile-item ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingIn ? "login-open" : ""} ${isProfPending ? "is-pending" : ""}" data-profile-id="${esc(p.id)}" ${canDrag ? `draggable="true"` : ""}>
+      const displayTitle = p.account || p.label || (isLoggingIn ? (state.lang === "vi" ? "Đang đăng nhập…" : "Signing in…") : (state.lang === "vi" ? "Tài khoản mới" : "New account"));
+      const itemHtml = `<div class="profile-item ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""} ${isLoggingIn ? "login-open" : ""} ${isProfPending ? "is-pending" : ""}" data-profile-id="${esc(p.id)}" ${canDrag ? `draggable="true"` : ""}>
         <div class="profile-row-main">
           <div class="profile-info">
-            ${renderProfileTitle(p.id, p.label || "", `${priorityPill}${authPill}`, isActive, p.account || p.label)}
+            ${renderProfileTitle(p.id, p.label || "", `${priorityPill}${authPill}`, isActive, displayTitle)}
             ${metaParts.length ? `<div class="profile-meta">${esc(metaParts.join(" · "))}</div>` : ""}
           </div>
           ${
             !isEditing
               ? `<div class="profile-actions">
                   ${isProfPending ? `<span class="pending-pill">${spinnerHtml()}${esc(profPendingLabel)}</span>` : ""}
-                  ${!isProfPending ? dragHandleBtn : ""}
-                  ${!isProfPending && isActive ? `<span class="btn btn-sm btn-active-state">${esc(t("active"))}</span>` : ""}
-                  ${!isProfPending && !isActive && isSignedIn ? `<button type="button" class="btn btn-secondary btn-sm btn-use-accent" data-switch-profile="${esc(p.id)}">${esc(t("use"))}</button>` : ""}
+                  ${!isProfPending && isLoggingIn ? renderInlineLoginActions() : ""}
+                  ${!isProfPending && !isLoggingIn ? dragHandleBtn : ""}
+                  ${!isProfPending && !isLoggingIn && isActive ? `<span class="btn btn-sm btn-active-state">${esc(t("active"))}</span>` : ""}
+                  ${!isProfPending && !isLoggingIn && !isActive && isSignedIn ? `<button type="button" class="btn btn-secondary btn-sm btn-use-accent" data-switch-profile="${esc(p.id)}">${esc(t("use"))}</button>` : ""}
                   ${!isProfPending && !isSignedIn && canLogin && !isLoggingIn ? `<button type="button" class="btn btn-primary btn-sm" data-login-profile="${esc(p.id)}">${esc(t("signIn"))}</button>` : ""}
-                  ${!isProfPending ? renderMoreMenu(p.id, { isSignedIn, isSystem: false }) : ""}
+                  ${!isProfPending && !isLoggingIn ? renderMoreMenu(p.id, { isSignedIn, isSystem: false }) : ""}
                 </div>`
               : ""
           }
         </div>
         ${limitsHtml}
         ${isLoggingIn ? renderInlineLoginPanel() : ""}
-      </div>`);
+      </div>`;
+      if (isLoggingIn && !isSignedIn) {
+        rows.unshift(itemHtml);
+      } else {
+        rows.push(itemHtml);
+      }
     }
 
     const addFormHtml = state.showAddProfile
@@ -1784,13 +1773,61 @@
           </div>`
         : `<div class="row-subtitle">${esc(t("noHistory"))}</div>`;
 
+    const isVi = state.lang === "vi";
+    const addAccountModalHtml = state.addAccountModal?.runtimeId === rt.id
+      ? `<div id="add-account-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-account-modal-title">
+          <div class="modal-card add-account-modal-card">
+            <div class="modal-header add-account-modal-header">
+              <div class="add-account-title-wrap">
+                <div class="brand-icon add-account-brand">${brandIcon(rt.id)}</div>
+                <div>
+                  <h2 id="add-account-modal-title">${esc(t("addAccount"))}</h2>
+                  <div class="add-account-subtitle">${esc(rt.name)}</div>
+                </div>
+              </div>
+              <button id="stop-login-btn" class="btn btn-secondary btn-sm btn-icon-close" type="button" title="${esc(t("cancel"))}" aria-label="${esc(t("cancel"))}">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+              </button>
+            </div>
+            <div id="login-panel" class="add-account-body">
+              <div class="add-step-row">
+                <div class="add-step-info">
+                  <span class="add-step-num">1</span>
+                  <div class="add-step-text">
+                    <div class="add-step-title">${esc(isVi ? "Đăng nhập trên trình duyệt" : "Sign in in your browser")}</div>
+                    <span id="login-meta" class="login-panel-status" role="status" aria-live="polite">${esc(isVi ? "Mở trình duyệt sau 2 giây…" : "Opening browser in 2s…")}</span>
+                  </div>
+                </div>
+                <div id="login-url-bar" class="login-url-bar hidden"></div>
+              </div>
+              <div id="login-step-verify" class="add-step-block hidden">
+                <div class="add-step-label-row">
+                  <span class="add-step-num">2</span>
+                  <label for="login-code-input" class="add-step-title">${esc(isVi ? "Hoàn tất xác thực" : "Complete verification")}</label>
+                </div>
+                <form id="login-input-form" class="login-input-inline">
+                  <input id="login-code-input" class="rename-input mono" type="text" aria-label="Authorization code or callback URL" placeholder="${esc(t("pasteTokenPlaceholder"))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" writingsuggestions="false" />
+                  <button id="login-verify-btn" type="submit" class="btn btn-primary">${esc(t("verify"))}</button>
+                </form>
+              </div>
+              <details id="login-log-details" class="login-log-details hidden">
+                <summary>Show CLI output</summary>
+                <div id="login-console" class="console-output"></div>
+              </details>
+            </div>
+          </div>
+        </div>`
+      : "";
+
     return `<div class="section-card">
       <div class="section-header accounts-section-header">
         ${subTabsHtml}
         ${headerActionsHtml}
       </div>
       ${bodyHtml}
-    </div>`;
+    </div>${addAccountModalHtml}`;
   }
 
   function renderHistorySection(rt) {
@@ -1865,11 +1902,43 @@
       }
     });
 
-    document.getElementById("toggle-add-profile-btn")?.addEventListener("click", () => {
-      state.showAddProfile = !state.showAddProfile;
-      renderDetail();
-      if (state.showAddProfile) {
-        document.getElementById("new-profile-label")?.focus();
+    document.getElementById("toggle-add-profile-btn")?.addEventListener("click", async () => {
+      const canLogin = rt.installed && Boolean(rt.loginCommand);
+      if (!canLogin) {
+        state.showAddProfile = !state.showAddProfile;
+        renderDetail();
+        if (state.showAddProfile) {
+          document.getElementById("new-profile-label")?.focus();
+        }
+        return;
+      }
+      const key = `addProfile:${rt.id}`;
+      if (isPending(key)) return;
+      setPending(key);
+      try {
+        await cleanupPendingNewProfile();
+        const data = await apiJSON(`/api/runtimes/${encodeURIComponent(rt.id)}/profiles`, {
+          method: "POST",
+          body: JSON.stringify({ label: "", activate: false }),
+        });
+        const created = data.profile;
+        state.showAddProfile = false;
+        state.openMenuProfileId = null;
+        state.editingProfileId = null;
+        state.loginProfileId = null;
+        state.modelsByRuntime.delete(rt.id);
+        if (created?.id) {
+          state.pendingNewProfile = { runtimeId: rt.id, profileId: created.id };
+          state.addAccountModal = { runtimeId: rt.id, profileId: created.id };
+          renderDetail();
+          runProfileLogin(rt.id, created.id, { delayMs: 2000 });
+        } else {
+          await loadProfilesAndHistory(rt.id);
+        }
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        clearPending(key);
       }
     });
 
@@ -2294,18 +2363,23 @@
     const codeInputEl = document.getElementById("login-code-input");
     const loginInputFormEl = document.getElementById("login-input-form");
 
-    codeInputEl?.addEventListener("paste", (e) => {
-      const pasted = e.clipboardData?.getData("text");
-      if (!pasted) return;
-      e.preventDefault();
-      rawLoginToken = pasted.trim();
+    function applyLoginToken(token, { delayMs = 1000, fromClipboard = false } = {}) {
+      const cleaned = String(token || "").trim();
+      if (!cleaned || !codeInputEl || codeInputEl.disabled) return;
+      rawLoginToken = cleaned;
       codeInputEl.value = maskTokenPreview(rawLoginToken);
       if (autoVerifyTimer) clearTimeout(autoVerifyTimer);
       const metaEl = document.getElementById("login-meta");
       if (metaEl && rawLoginToken) {
-        metaEl.textContent = "";
-        metaEl.classList.remove("is-error", "is-success");
-        metaEl.classList.add("is-verifying", "hidden");
+        if (fromClipboard) {
+          metaEl.textContent = state.lang === "vi" ? "Đã nhận mã từ clipboard — đang xác thực…" : "Detected code from clipboard — verifying…";
+          metaEl.classList.remove("is-error", "is-success", "hidden");
+          metaEl.classList.add("is-verifying");
+        } else {
+          metaEl.textContent = "";
+          metaEl.classList.remove("is-error", "is-success");
+          metaEl.classList.add("is-verifying", "hidden");
+        }
       }
       if (rawLoginToken) {
         const verifyBtn = document.getElementById("login-verify-btn");
@@ -2317,8 +2391,16 @@
           if (state.activeLoginId && !codeInputEl.disabled) {
             loginInputFormEl?.requestSubmit();
           }
-        }, 1000);
+        }, delayMs);
       }
+    }
+    state.applyActiveLoginToken = codeInputEl ? applyLoginToken : null;
+
+    codeInputEl?.addEventListener("paste", (e) => {
+      const pasted = e.clipboardData?.getData("text");
+      if (!pasted) return;
+      e.preventDefault();
+      applyLoginToken(pasted, { delayMs: 1000 });
     });
 
     codeInputEl?.addEventListener("input", () => {
@@ -2329,6 +2411,12 @@
       rawLoginToken = codeInputEl.value;
     });
 
+    document.getElementById("add-account-modal")?.addEventListener("click", (e) => {
+      if (e.target.id === "add-account-modal") {
+        document.getElementById("stop-login-btn")?.click();
+      }
+    });
+
     document.getElementById("stop-login-btn")?.addEventListener("click", () => {
       if (autoVerifyTimer) {
         clearTimeout(autoVerifyTimer);
@@ -2337,6 +2425,8 @@
       rawLoginToken = "";
       stopActiveLogin();
       state.loginProfileId = null;
+      state.addAccountModal = null;
+      cleanupPendingNewProfile();
       renderDetail();
     });
 
@@ -2430,14 +2520,109 @@
   }
 
   function stopActiveLogin() {
+    if (state.activeLoginDelayTimer) {
+      clearInterval(state.activeLoginDelayTimer);
+      state.activeLoginDelayTimer = null;
+    }
     if (state.activeLoginAbort) {
       state.activeLoginAbort.abort();
       state.activeLoginAbort = null;
     }
     state.activeLoginId = null;
+    state.loginAuthUrl = "";
+    state.loginInitialClipboard = "";
+    state.loginLastAutoClip = "";
   }
 
-  async function runProfileLogin(id, profileId) {
+  async function readClipboardForLogin(loginId) {
+    if (loginId) {
+      try {
+        const res = await fetch(apiURL(`/api/login/${encodeURIComponent(loginId)}/clipboard`), {
+          headers: authHeaders(),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.text === "string") return data.text.trim();
+        }
+      } catch {
+        // Fall through to browser Clipboard API.
+      }
+    }
+    try {
+      if (navigator.clipboard?.readText) {
+        return (await navigator.clipboard.readText()).trim();
+      }
+    } catch {
+      // Clipboard permission denied or unavailable.
+    }
+    return "";
+  }
+
+  function looksLikeLoginToken(text) {
+    const s = String(text || "").trim();
+    if (!s || s.length < 12 || s.length > 4096) return false;
+    if (s === state.loginInitialClipboard || s === state.loginLastAutoClip || s === state.loginAuthUrl) {
+      return false;
+    }
+    if (/^https?:\/\//i.test(s)) {
+      return /[?&](code|state|token|access_token)=/i.test(s) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(s);
+    }
+    // Single-line auth code / token (e.g. OAuth authorization code or code#state).
+    return !/\s/.test(s) && s.length >= 16;
+  }
+
+  let clipCheckTimer = null;
+  function scheduleLoginClipboardCheck() {
+    if (!state.activeLoginId) return;
+    if (clipCheckTimer) clearTimeout(clipCheckTimer);
+    clipCheckTimer = setTimeout(async () => {
+      clipCheckTimer = null;
+      const loginId = state.activeLoginId;
+      if (!loginId || typeof state.applyActiveLoginToken !== "function") return;
+      const inputEl = document.getElementById("login-code-input");
+      if (!inputEl || inputEl.disabled || inputEl.value.trim()) return;
+      const text = await readClipboardForLogin(loginId);
+      if (!looksLikeLoginToken(text)) return;
+      state.loginLastAutoClip = text;
+      state.applyActiveLoginToken(text, { delayMs: 600, fromClipboard: true });
+    }, 150);
+  }
+
+  window.addEventListener("focus", scheduleLoginClipboardCheck);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) scheduleLoginClipboardCheck();
+  });
+
+  async function cleanupPendingNewProfile(runtimeId = null, profileId = null) {
+    const pending = state.pendingNewProfile;
+    if (!pending) return;
+    if (runtimeId && pending.runtimeId !== runtimeId) return;
+    if (profileId && pending.profileId !== profileId) return;
+    state.pendingNewProfile = null;
+    if (state.loginProfileId === pending.profileId) {
+      state.loginProfileId = null;
+    }
+    if (state.addAccountModal?.profileId === pending.profileId) {
+      state.addAccountModal = null;
+    }
+    const cached = state.profilesByRuntime.get(pending.runtimeId);
+    if (cached && Array.isArray(cached.profiles)) {
+      cached.profiles = cached.profiles.filter((p) => p.id !== pending.profileId);
+      if (state.selectedId === pending.runtimeId) {
+        renderDetail();
+      }
+    }
+    try {
+      await apiJSON(
+        `/api/runtimes/${encodeURIComponent(pending.runtimeId)}/profiles/${encodeURIComponent(pending.profileId)}`,
+        { method: "DELETE" }
+      );
+    } catch {
+      // Ignore if already deleted or replaced by deduplication.
+    }
+  }
+
+  async function runProfileLogin(id, profileId, { delayMs = 0 } = {}) {
     stopActiveLogin();
     const panelEl = document.getElementById("login-panel");
     const consoleEl = document.getElementById("login-console");
@@ -2445,18 +2630,53 @@
     const metaEl = document.getElementById("login-meta");
     const urlBarEl = document.getElementById("login-url-bar");
     const inputForm = document.getElementById("login-input-form");
+    const verifyStepEl = document.getElementById("login-step-verify");
     const codeInput = document.getElementById("login-code-input");
     const stopBtn = document.getElementById("stop-login-btn");
     if (!panelEl || !consoleEl || !metaEl) return;
 
+    const isModal = Boolean(verifyStepEl);
     panelEl.classList.remove("hidden");
     if (logDetailsEl) logDetailsEl.open = false;
     urlBarEl?.classList.add("hidden");
-    inputForm?.classList.add("hidden");
+    if (isModal) {
+      verifyStepEl.classList.add("hidden");
+    } else {
+      inputForm?.classList.add("hidden");
+    }
     stopBtn?.classList.remove("hidden");
     consoleEl.textContent = "";
-    metaEl.textContent = "Starting sign-in…";
-    metaEl.classList.remove("is-error", "is-success");
+    metaEl.classList.remove("is-error", "is-success", "hidden");
+
+    if (delayMs > 0) {
+      let remaining = Math.ceil(delayMs / 1000);
+      const formatCountdown = (s) =>
+        state.lang === "vi" ? `Mở trình duyệt sau ${s} giây…` : `Opening browser in ${s}s…`;
+      metaEl.textContent = formatCountdown(remaining);
+      const cancelled = await new Promise((resolve) => {
+        const startedAt = Date.now();
+        state.activeLoginDelayTimer = setInterval(() => {
+          if (!state.addAccountModal || state.addAccountModal.profileId !== profileId) {
+            clearInterval(state.activeLoginDelayTimer);
+            state.activeLoginDelayTimer = null;
+            resolve(true);
+            return;
+          }
+          const left = Math.ceil((delayMs - (Date.now() - startedAt)) / 1000);
+          if (left <= 0) {
+            clearInterval(state.activeLoginDelayTimer);
+            state.activeLoginDelayTimer = null;
+            resolve(false);
+          } else if (left !== remaining) {
+            remaining = left;
+            metaEl.textContent = formatCountdown(remaining);
+          }
+        }, 200);
+      });
+      if (cancelled) return;
+    }
+
+    metaEl.textContent = state.lang === "vi" ? "Đang mở trình duyệt…" : "Starting sign-in…";
 
     const controller = new AbortController();
     state.activeLoginAbort = controller;
@@ -2494,23 +2714,37 @@
           const payload = JSON.parse(dataStr);
           if (eventType === "started" && payload.loginId) {
             state.activeLoginId = payload.loginId;
-            inputForm?.classList.remove("hidden");
-            metaEl.textContent = "";
-            metaEl.classList.add("hidden");
+            state.loginLastAutoClip = "";
+            readClipboardForLogin(payload.loginId).then((t) => {
+              state.loginInitialClipboard = t;
+            });
+            if (isModal) {
+              verifyStepEl.classList.remove("hidden");
+              metaEl.textContent = state.lang === "vi" ? "Đã mở trình duyệt — chờ xác thực" : "Browser opened — waiting for sign-in";
+              metaEl.classList.remove("hidden");
+            } else {
+              inputForm?.classList.remove("hidden");
+              metaEl.textContent = "";
+              metaEl.classList.add("hidden");
+            }
             codeInput?.focus();
           } else if (eventType === "chunk") {
             consoleEl.textContent += payload.text || "";
           } else if (eventType === "log") {
             consoleEl.textContent += (payload.line || "") + "\n";
           } else if (eventType === "url" && payload.url && urlBarEl) {
+            state.loginAuthUrl = payload.url;
+            const btnTone = isModal ? "btn-secondary" : "btn-primary";
             urlBarEl.innerHTML = `
-              <a class="btn btn-primary btn-sm" href="${esc(payload.url)}" target="_blank" rel="noreferrer">Open ↗</a>
-              <button type="button" class="btn btn-secondary btn-sm btn-icon-copy" data-copy-login-url="${esc(payload.url)}" title="Copy sign-in link" aria-label="Copy sign-in link">
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.4"/>
-                  <path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5" stroke="currentColor" stroke-width="1.4"/>
-                </svg>
-              </button>`;
+              <div class="login-url-group ${isModal ? "login-url-group-subtle" : ""}">
+                <a class="btn ${btnTone} btn-sm login-open-btn" href="${esc(payload.url)}" target="_blank" rel="noreferrer">Open ↗</a>
+                <button type="button" class="btn ${btnTone} btn-sm btn-icon-copy login-copy-btn" data-copy-login-url="${esc(payload.url)}" title="Copy sign-in link" aria-label="Copy sign-in link">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.4"/>
+                    <path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5.5" stroke="currentColor" stroke-width="1.4"/>
+                  </svg>
+                </button>
+              </div>`;
             urlBarEl.querySelector("button[data-copy-login-url]")?.addEventListener("click", async (ev) => {
               const u = ev.currentTarget.dataset.copyLoginUrl || "";
               try {
@@ -2553,11 +2787,21 @@
               });
             }
             if (payload.ok) {
+              if (state.pendingNewProfile?.profileId === profileId) {
+                state.pendingNewProfile = null;
+              }
+              if (state.addAccountModal?.profileId === profileId) {
+                state.addAccountModal = null;
+              }
               metaEl.textContent = "Signed in";
               metaEl.classList.remove("hidden");
               metaEl.classList.add("is-success");
               state.loginProfileId = null;
               showToast("Signed in successfully");
+              renderDetail();
+            } else if (state.pendingNewProfile?.profileId === profileId) {
+              showToast(payload.error ? `Sign-in failed: ${payload.error}` : "Sign-in failed");
+              await cleanupPendingNewProfile(id, profileId);
               renderDetail();
             } else {
               metaEl.textContent = payload.error ? `Failed: ${payload.error}` : "Sign-in failed";
@@ -2567,7 +2811,10 @@
                 logDetailsEl.classList.remove("hidden");
                 logDetailsEl.open = true;
               }
-              if (stopBtn) stopBtn.textContent = "Close";
+              if (stopBtn) {
+                stopBtn.title = "Close";
+                stopBtn.setAttribute("aria-label", "Close");
+              }
             }
             loadProfilesAndHistory(id, true);
           }
@@ -2575,7 +2822,13 @@
         }
       }
     } catch (err) {
-      if (err.name === "AbortError") {
+      if (state.pendingNewProfile?.profileId === profileId) {
+        if (err.name !== "AbortError") {
+          showToast(err.message || "Sign-in failed");
+        }
+        await cleanupPendingNewProfile(id, profileId);
+        renderDetail();
+      } else if (err.name === "AbortError") {
         metaEl.textContent = "Cancelled";
       } else {
         consoleEl.textContent += `[error] ${err.message}\n`;
@@ -2585,7 +2838,10 @@
           logDetailsEl.classList.remove("hidden");
           logDetailsEl.open = true;
         }
-        if (stopBtn) stopBtn.textContent = "Close";
+        if (stopBtn) {
+          stopBtn.title = "Close";
+          stopBtn.setAttribute("aria-label", "Close");
+        }
       }
     } finally {
       state.activeLoginAbort = null;
@@ -3191,7 +3447,7 @@
     detailView.classList.add("hidden");
     listView.classList.remove("hidden");
     if (updateHash) {
-      writeNavHash(null, "overview");
+      writeNavHash(null, "accounts");
     }
     renderList();
   }
@@ -3377,7 +3633,7 @@
         const nextId = btn.dataset.switchRt;
         closeRuntimeSwitcherModal();
         if (nextId && nextId !== state.selectedId) {
-          openDetail(nextId, state.detailTab || "overview");
+          openDetail(nextId, state.detailTab || "accounts");
         }
       });
     });
@@ -3437,7 +3693,7 @@
     if (btn.dataset.dockRt) {
       const settingsOpen = !document.getElementById("settings-view")?.classList.contains("hidden");
       if (btn.dataset.dockRt !== state.selectedId || settingsOpen) {
-        openDetail(btn.dataset.dockRt, state.detailTab || "overview");
+        openDetail(btn.dataset.dockRt, state.detailTab || "accounts");
       }
     } else if (btn.dataset.dockMore) {
       openRuntimeSwitcherModal();
@@ -3505,7 +3761,7 @@
     openSettingsModal(false);
   } else if (initialNav.id) {
     state.selectedId = initialNav.id;
-    state.detailTab = initialNav.tab || "overview";
+    state.detailTab = initialNav.tab || "accounts";
     state.loadingRuntimes = true;
     if (isSplitViewport()) {
       listView.classList.remove("hidden");

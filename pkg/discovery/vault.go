@@ -30,14 +30,17 @@ const (
 )
 
 var (
-	darwinKeychainReadAccount   = readDarwinKeychainAccount
-	darwinKeychainWriteAccount  = writeDarwinKeychainAccount
-	darwinKeychainDeleteAccount = deleteDarwinKeychainAccount
+	errKeychainItemNotFound      = errors.New("keychain item not found")
+	darwinKeychainReadAccount    = readDarwinKeychainAccount
+	darwinKeychainReadAccountErr = readDarwinKeychainAccountErr
+	darwinKeychainWriteAccount   = writeDarwinKeychainAccount
+	darwinKeychainDeleteAccount  = deleteDarwinKeychainAccount
 )
 
 // VaultCaptureResult describes metadata extracted when snapshotting host credentials.
 type VaultCaptureResult struct {
 	Captured    bool
+	ReadError   bool
 	Account     string
 	Billing     types.AgentRuntimeBilling
 	Fingerprint string
@@ -219,7 +222,7 @@ func HostCredentialInfo(rt types.AgentRuntimeID, homeDir string) VaultCaptureRes
 			parts = append(parts, creds.AcpRaw)
 		}
 		if len(parts) == 0 {
-			return VaultCaptureResult{}
+			return VaultCaptureResult{ReadError: creds.ReadError}
 		}
 		acc := parseAntigravityKeychainEmail(creds.MainRaw)
 		if acc == "" {
@@ -509,20 +512,11 @@ func PrepareProfileLoginOnHost(rt types.AgentRuntimeID, vaultDir, homeDir string
 	}
 	targetPath := ProfileAuthFilePath(rt, vaultDir)
 	if rt == types.RuntimeAntigravity {
-		useKeychain := homeDir == "" && runtime.GOOS == "darwin"
-		if !hasAntigravityVaultSnapshot(vaultDir) {
-			// Brand-new Antigravity profile: clear host keychain so `agy acp --login` prompts fresh sign-in.
-			if useKeychain {
-				darwinKeychainDeleteAccount(agyKeychainService, agyKeychainUnifiedAccount)
-				darwinKeychainDeleteAccount(agyKeychainService, agyKeychainAccount)
-				darwinKeychainDeleteAccount(agyKeychainService, agyKeychainAcpAccount)
-			} else if hostPath, herr := HostAuthFilePath(rt, homeDir); herr == nil {
-				_ = os.Remove(hostPath)
-			}
-		} else {
-			// Re-signing in an existing profile: restore its own credentials first.
-			_ = LinkProfileToHost(rt, vaultDir, homeDir)
-		}
+		// Never delete the live Antigravity host keychain before running `agy acp --login`:
+		// Antigravity Desktop shares `gemini / antigravity-unified` and immediately signs out
+		// (canceling active tasks and Remote Control) if that entry disappears, and does not
+		// auto-recover when a token is written back later. `agy acp --login` initiates a fresh
+		// OAuth flow even while an existing account is signed in and updates the keychain in place.
 		return nil
 	}
 	hostPath, err := HostAuthFilePath(rt, homeDir)
@@ -729,13 +723,25 @@ func readDarwinKeychain(service string) []byte {
 }
 
 func readDarwinKeychainAccount(service, account string) []byte {
+	raw, err := darwinKeychainReadAccountErr(service, account)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+func readDarwinKeychainAccountErr(service, account string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", service, "-a", account, "-w").Output()
 	if err != nil {
-		return nil
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 44 {
+			return nil, errKeychainItemNotFound
+		}
+		return nil, err
 	}
-	return []byte(strings.TrimSpace(string(out)))
+	return []byte(strings.TrimSpace(string(out))), nil
 }
 
 func writeDarwinKeychain(service string, secret []byte) error {
@@ -769,26 +775,34 @@ type antigravityHostCreds struct {
 	UnifiedRaw []byte
 	MainRaw    []byte
 	AcpRaw     []byte
+	ReadError  bool
 }
 
 func readAntigravityHostCredentials(home string, useKeychain bool) antigravityHostCreds {
 	if useKeychain {
 		var creds antigravityHostCreds
+		var errUnified, errMain, errAcp error
 		var wg sync.WaitGroup
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			creds.UnifiedRaw = darwinKeychainReadAccount(agyKeychainService, agyKeychainUnifiedAccount)
+			creds.UnifiedRaw, errUnified = darwinKeychainReadAccountErr(agyKeychainService, agyKeychainUnifiedAccount)
 		}()
 		go func() {
 			defer wg.Done()
-			creds.MainRaw = darwinKeychainReadAccount(agyKeychainService, agyKeychainAccount)
+			creds.MainRaw, errMain = darwinKeychainReadAccountErr(agyKeychainService, agyKeychainAccount)
 		}()
 		go func() {
 			defer wg.Done()
-			creds.AcpRaw = darwinKeychainReadAccount(agyKeychainService, agyKeychainAcpAccount)
+			creds.AcpRaw, errAcp = darwinKeychainReadAccountErr(agyKeychainService, agyKeychainAcpAccount)
 		}()
 		wg.Wait()
+		for _, err := range []error{errUnified, errMain, errAcp} {
+			if err != nil && !errors.Is(err, errKeychainItemNotFound) {
+				creds.ReadError = true
+				break
+			}
+		}
 		return creds
 	}
 	// Non-keychain / test sandbox fallback

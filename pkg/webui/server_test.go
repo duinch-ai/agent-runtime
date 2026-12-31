@@ -405,6 +405,31 @@ func TestGetSingleRuntimeAndStaticCache(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
 		t.Fatalf("index Cache-Control = %q, want no-store", cc)
 	}
+	if body := rec.Body.String(); !strings.Contains(body, `favicon.svg?v=`) || !strings.Contains(body, `favicon.ico?v=`) || !strings.Contains(body, `apple-touch-icon.png?v=`) {
+		t.Fatalf("index.html missing versioned favicon links")
+	}
+
+	for _, tc := range []struct {
+		path     string
+		wantType string
+	}{
+		{"/favicon.svg?v=1", "image/svg+xml"},
+		{"/favicon.ico?v=1", "icon"},
+		{"/apple-touch-icon.png?v=1", "image/png"},
+	} {
+		req = httptest.NewRequest(http.MethodGet, tc.path, nil)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+			t.Fatalf("GET %s = %d (%d bytes), want 200 non-empty", tc.path, rec.Code, rec.Body.Len())
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, tc.wantType) {
+			t.Fatalf("GET %s Content-Type = %q, want containing %q", tc.path, ct, tc.wantType)
+		}
+		if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "max-age=3600") {
+			t.Fatalf("GET %s Cache-Control = %q, want max-age=3600", tc.path, cc)
+		}
+	}
 }
 
 func TestIsLocalCallbackURL(t *testing.T) {

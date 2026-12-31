@@ -75,3 +75,43 @@ func TestDuplicateAccountNewestOverwritesOlder(t *testing.T) {
 		t.Fatalf("active not moved: %v", snap.ActiveProfiles)
 	}
 }
+
+func TestCreateAllowsEmptyLabelAndInsertsAtPositionZero(t *testing.T) {
+	s := NewAgentProfileStore(t.TempDir())
+	rt := types.RuntimeAntigravity
+	first, err := s.Create(rt, types.CreateLoginProfileRequest{Label: "First"})
+	if err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	second, err := s.Create(rt, types.CreateLoginProfileRequest{})
+	if err != nil {
+		t.Fatalf("create empty label: %v", err)
+	}
+	if second.Label != "" {
+		t.Fatalf("expected empty label, got %q", second.Label)
+	}
+	list := s.List(rt)
+	if len(list) != 2 || list[0].ID != second.ID || list[1].ID != first.ID {
+		t.Fatalf("expected new profile at index 0, got %+v", list)
+	}
+}
+
+func TestLoadPrunesOrphanedEmptyProfiles(t *testing.T) {
+	dir := t.TempDir()
+	data := profilesFile{Version: 1, Profiles: []types.AgentLoginProfile{
+		{ID: "ghost-1", Runtime: types.RuntimeAntigravity, AuthStatus: types.AuthUnknown},
+		{ID: "ghost-2", Runtime: types.RuntimeAntigravity, AuthStatus: types.AuthSignedOut},
+		{ID: "real-1", Runtime: types.RuntimeAntigravity, Account: "ok@gmail.com", AuthStatus: types.AuthSignedIn, HasSnapshot: true},
+	}}
+	raw, _ := json.Marshal(data)
+	if err := os.WriteFile(filepath.Join(dir, "agent-profiles.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewAgentProfileStore(dir)
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.profiles) != 1 || s.profiles[0].ID != "real-1" {
+		t.Fatalf("expected orphaned empty profiles pruned, got %+v", s.profiles)
+	}
+}

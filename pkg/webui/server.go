@@ -162,7 +162,11 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 		if !isAPI {
-			if r.URL.Query().Get("v") != "" && (strings.HasSuffix(r.URL.Path, ".js") || strings.HasSuffix(r.URL.Path, ".css")) {
+			if r.URL.Query().Get("v") != "" && (strings.HasSuffix(r.URL.Path, ".js") ||
+				strings.HasSuffix(r.URL.Path, ".css") ||
+				strings.HasSuffix(r.URL.Path, ".svg") ||
+				strings.HasSuffix(r.URL.Path, ".ico") ||
+				strings.HasSuffix(r.URL.Path, ".png")) {
 				w.Header().Set("Cache-Control", "public, max-age=3600")
 			} else {
 				w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -448,6 +452,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/runtimes/{id}/install", s.handleInstallRuntime)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/login", s.handleLoginRuntime)
 	s.mux.HandleFunc("POST /api/login/{loginId}/input", s.handleLoginInput)
+	s.mux.HandleFunc("GET /api/login/{loginId}/clipboard", s.handleLoginClipboard)
 	s.mux.HandleFunc("GET /api/runtimes/{id}/profiles", s.handleListProfiles)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/profiles", s.handleCreateProfile)
 	s.mux.HandleFunc("POST /api/runtimes/{id}/profiles/capture", s.handleCaptureProfile)
@@ -496,7 +501,7 @@ func buildVersionedIndexHTML(sub fs.FS) []byte {
 		return nil
 	}
 	h := sha256.New()
-	for _, name := range []string{"app.js", "styles.css"} {
+	for _, name := range []string{"app.js", "styles.css", "favicon.svg"} {
 		if b, err := fs.ReadFile(sub, name); err == nil {
 			h.Write(b)
 		}
@@ -1969,11 +1974,19 @@ func (s *Server) handleLoginRuntime(w http.ResponseWriter, r *http.Request) {
 		targetProfileID = types.SystemDefaultProfileID
 	}
 
+	preparedLogin := false
+	finalizedLogin := false
 	if targetProfileID != "" && targetProfileID != types.SystemDefaultProfileID {
 		if err := s.svc.PrepareProfileLogin(id, targetProfileID); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		preparedLogin = true
+		defer func() {
+			if preparedLogin && !finalizedLogin {
+				s.svc.FinalizeProfileLogin(id, targetProfileID, false)
+			}
+		}()
 	}
 	envMap, err := s.svc.BuildProfileEnv(id, bin.Path, targetProfileID)
 	if err != nil {
@@ -2092,8 +2105,9 @@ func (s *Server) handleLoginRuntime(w http.ResponseWriter, r *http.Request) {
 	wg.Wait()
 
 	waitErr := cmd.Wait()
-	if targetProfileID != "" && targetProfileID != types.SystemDefaultProfileID {
-		s.svc.FinalizeProfileLogin(id, targetProfileID)
+	if preparedLogin {
+		finalizedLogin = true
+		s.svc.FinalizeProfileLogin(id, targetProfileID, waitErr == nil)
 	}
 
 	// Recheck auth for the targeted profile
@@ -2202,6 +2216,59 @@ func (s *Server) handleLoginInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sent": true})
+}
+
+func isLoopbackRemote(remoteAddr string) bool {
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+func (s *Server) handleLoginClipboard(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRemote(r.RemoteAddr) || r.Header.Get("X-Forwarded-For") != "" {
+		writeError(w, http.StatusForbidden, "clipboard read is only allowed on localhost")
+		return
+	}
+	loginID := r.PathValue("loginId")
+	if loginID == "" {
+		writeError(w, http.StatusBadRequest, "missing login id")
+		return
+	}
+	s.loginMu.Lock()
+	_, ok := s.loginInputs[loginID]
+	s.loginMu.Unlock()
+	if !ok {
+		writeError(w, http.StatusNotFound, "login session is no longer active")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 1500*time.Millisecond)
+	defer cancel()
+
+	var out []byte
+	var err error
+	switch runtime.GOOS {
+	case "darwin":
+		out, err = exec.CommandContext(ctx, "pbpaste").Output()
+	case "linux":
+		if out, err = exec.CommandContext(ctx, "wl-paste", "--no-newline").Output(); err != nil {
+			out, err = exec.CommandContext(ctx, "xclip", "-o", "-selection", "clipboard").Output()
+		}
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"text": ""})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"text": ""})
+		return
+	}
+	if len(out) > 8192 {
+		out = out[:8192]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"text": strings.TrimSpace(string(out))})
 }
 
 var ansiEscapeRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)

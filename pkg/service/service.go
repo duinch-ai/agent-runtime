@@ -113,7 +113,6 @@ type AgentRuntimeService struct {
 	lastScanAt   map[types.AgentRuntimeID]time.Time
 	statusFlight map[types.AgentRuntimeID]*statusFlightCall
 	modelsFlight map[string]*modelsFlightCall
-	agyMissingMu sync.Mutex
 }
 
 func NewAgentRuntimeService(cfg types.AgentHostConfig, externalBridgeURL func() string) *AgentRuntimeService {
@@ -425,8 +424,10 @@ func (s *AgentRuntimeService) ProbeAllProfileLimits(ctx context.Context, id type
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	// Antigravity reads credentials from the single active host keychain slot;
-	// only probe the currently active profile so inactive profiles keep their own last-known limits.
+	// Antigravity reads credentials from the single active host keychain slot (`antigravity-unified`),
+	// which is shared with Antigravity Desktop App. Only probe the currently active profile and NEVER
+	// swap the live keychain in the background for inactive profiles, otherwise Antigravity Desktop
+	// drops active tasks/Remote Control or signs out.
 	if id == types.RuntimeAntigravity {
 		activeID := s.Profiles.ActiveProfileID(id)
 		if activeID == "" {
@@ -434,37 +435,6 @@ func (s *AgentRuntimeService) ProbeAllProfileLimits(ctx context.Context, id type
 		}
 		env := s.buildEnv(id, bin.Path)
 		s.probeSingleProfileLimits(probeCtx, id, bin.Path, activeID, s.Profiles.ActiveProfile(id), env)
-
-		// For any signed-in Antigravity profile that has a vault snapshot but no cached limits yet,
-		// probe them in the background so opening the Accounts tab is not blocked by sequential keychain swaps.
-		activeProf := s.Profiles.ActiveProfile(id)
-		var missing []types.AgentLoginProfile
-		for _, p := range profiles {
-			if p.ID != activeID && p.HasSnapshot && p.SnapshotDir != "" && len(p.Limits) == 0 {
-				missing = append(missing, p)
-			}
-		}
-		if len(missing) > 0 && activeProf != nil && activeProf.HasSnapshot && activeProf.SnapshotDir != "" {
-			if s.agyMissingMu.TryLock() {
-				binPath := bin.Path
-				activeSnap := activeProf.SnapshotDir
-				go func(list []types.AgentLoginProfile) {
-					defer s.agyMissingMu.Unlock()
-					for _, p := range list {
-						if err := discovery.LinkProfileToHost(id, p.SnapshotDir, s.Profiles.HomeDir); err == nil {
-							pEnv := s.buildEnv(id, binPath)
-							mCtx, mCancel := context.WithTimeout(context.Background(), discovery.ProbeTimeout)
-							s.probeSingleProfileLimits(mCtx, id, binPath, p.ID, &p, pEnv)
-							mCancel()
-						}
-					}
-					_ = discovery.LinkProfileToHost(id, activeSnap, s.Profiles.HomeDir)
-					if s.Profiles.SmartSortEnabled(id) {
-						_ = s.Profiles.SortOptimal(id)
-					}
-				}(missing)
-			}
-		}
 
 		if s.Profiles.SmartSortEnabled(id) {
 			_ = s.Profiles.SortOptimal(id)
@@ -1086,15 +1056,15 @@ func (s *AgentRuntimeService) LogoutProfile(ctx context.Context, rt types.AgentR
 }
 
 func (s *AgentRuntimeService) PrepareProfileLogin(rt types.AgentRuntimeID, profileID string) error {
-	if err := s.Profiles.PrepareLogin(rt, profileID); err != nil {
-		return err
-	}
-	s.invalidateRuntimeCaches(rt)
-	return nil
+	return s.Profiles.PrepareLogin(rt, profileID)
 }
 
-func (s *AgentRuntimeService) FinalizeProfileLogin(rt types.AgentRuntimeID, profileID string) {
-	s.Profiles.FinalizeLogin(rt, profileID, func() {
+func (s *AgentRuntimeService) FinalizeProfileLogin(rt types.AgentRuntimeID, profileID string, loginOK ...bool) {
+	ok := true
+	if len(loginOK) > 0 {
+		ok = loginOK[0]
+	}
+	s.Profiles.FinalizeLoginWithStatus(rt, profileID, ok, func() {
 		if rt != types.RuntimeAntigravity && rt != types.RuntimeClaudeCode && rt != types.RuntimeCodex {
 			return
 		}

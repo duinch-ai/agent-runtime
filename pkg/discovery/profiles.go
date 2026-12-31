@@ -42,6 +42,15 @@ type systemState struct {
 	LimitsCheckedAt string                       `json:"limitsCheckedAt,omitempty"`
 }
 
+type pendingLoginState struct {
+	count               int
+	profileID           string
+	preLoginActiveID    string
+	preLoginOwnerID     string
+	preLoginBackupDir   string
+	preLoginFingerprint string
+}
+
 // AgentProfileStore manages saved multi-account login profiles and login history per runtime.
 type AgentProfileStore struct {
 	dataDir  string
@@ -55,6 +64,7 @@ type AgentProfileStore struct {
 	profiles       []types.AgentLoginProfile
 	systemAuth     map[types.AgentRuntimeID]systemState
 	history        []types.AgentLoginHistoryEntry
+	pendingLogins  map[types.AgentRuntimeID]*pendingLoginState
 }
 
 func NewAgentProfileStore(dataDirectory string) *AgentProfileStore {
@@ -65,6 +75,7 @@ func NewAgentProfileStore(dataDirectory string) *AgentProfileStore {
 		autoSwitch:     make(map[types.AgentRuntimeID]bool),
 		smartSort:      make(map[types.AgentRuntimeID]bool),
 		systemAuth:     make(map[types.AgentRuntimeID]systemState),
+		pendingLogins:  make(map[types.AgentRuntimeID]*pendingLoginState),
 	}
 }
 
@@ -110,6 +121,15 @@ func (s *AgentProfileStore) Load() error {
 			p.LimitsCheckedAt = ""
 			p.AuthStatus = types.AuthSignedOut
 			p.Linked = false
+		}
+		// Drop orphaned empty profiles left behind by failed or cancelled add-account flows.
+		if p.Account == "" && strings.TrimSpace(p.Label) == "" && !p.HasSnapshot && p.AuthStatus != types.AuthSignedIn {
+			for _, dir := range []string{p.ConfigDir, p.SnapshotDir} {
+				if dir != "" && isSubpath(s.dataDir, dir) {
+					_ = os.RemoveAll(dir)
+				}
+			}
+			continue
 		}
 		s.profiles = append(s.profiles, p)
 		if validByRT[p.Runtime] == nil {
@@ -224,11 +244,11 @@ func (s *AgentProfileStore) Create(rt types.AgentRuntimeID, req types.CreateLogi
 		return types.AgentLoginProfile{}, fmt.Errorf("invalid runtime id: %s", rt)
 	}
 	label := strings.TrimSpace(req.Label)
-	if label == "" {
-		return types.AgentLoginProfile{}, errors.New("profile label is required")
+	idSeed := label
+	if idSeed == "" {
+		idSeed = "account"
 	}
-
-	id := makeProfileID(label)
+	id := makeProfileID(idSeed)
 	dir := s.profileDir(rt, id)
 	if err := ensureProfileDirs(rt, dir); err != nil {
 		return types.AgentLoginProfile{}, err
@@ -246,17 +266,22 @@ func (s *AgentProfileStore) Create(rt types.AgentRuntimeID, req types.CreateLogi
 		CreatedAt:  now,
 	}
 
+	historyName := label
+	if historyName == "" {
+		historyName = "New account"
+	}
+
 	s.mu.Lock()
 	if req.Activate {
 		p.LastUsedAt = now
 		s.activeProfiles[rt] = id
 	}
-	s.profiles = append(s.profiles, p)
+	s.profiles = append([]types.AgentLoginProfile{p}, s.profiles...)
 	s.appendHistoryLocked(types.AgentLoginHistoryEntry{
 		ID:          randomHex(8),
 		Runtime:     rt,
 		ProfileID:   id,
-		ProfileName: label,
+		ProfileName: historyName,
 		Event:       types.LoginEventProfileCreated,
 		Timestamp:   now,
 	})
@@ -265,7 +290,7 @@ func (s *AgentProfileStore) Create(rt types.AgentRuntimeID, req types.CreateLogi
 			ID:          randomHex(8),
 			Runtime:     rt,
 			ProfileID:   id,
-			ProfileName: label,
+			ProfileName: historyName,
 			Event:       types.LoginEventProfileSwitched,
 			Timestamp:   now,
 		})
@@ -547,6 +572,13 @@ func (s *AgentProfileStore) AutoScanAll() {
 	wg.Wait()
 }
 
+func (s *AgentProfileStore) isLoginInProgress(rt types.AgentRuntimeID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.pendingLogins[rt]
+	return st != nil && st.count > 0
+}
+
 // AutoScanAndLink reconciles the host auth file for rt with the vault:
 // - First-time scan: copies current host login into vault & replaces host file with a symlink.
 // - Main-app sign-out: detects missing/cleared host credentials for a linked active profile and clears vault too (keeping history).
@@ -555,11 +587,20 @@ func (s *AgentProfileStore) AutoScanAndLink(rt types.AgentRuntimeID) {
 	if !SupportsHostVault(rt) {
 		return
 	}
+	if s.isLoginInProgress(rt) {
+		return
+	}
 	hostInfo := HostCredentialInfo(rt, s.HomeDir)
+	if hostInfo.ReadError {
+		return
+	}
 	activeProf := s.ActiveProfile(rt)
 
-	// Case 1: Active profile was linked/saved, but user signed out in the main app (host credentials gone).
+	// Case 1: Active profile was linked/saved, but user signed out in the main app (host credentials genuinely gone).
 	if !hostInfo.Captured {
+		if s.isLoginInProgress(rt) {
+			return
+		}
 		if activeProf != nil && (activeProf.HasSnapshot || activeProf.Linked) {
 			_ = s.Logout(rt, activeProf.ID)
 		}
@@ -720,8 +761,31 @@ func (s *AgentProfileStore) PrepareLogin(rt types.AgentRuntimeID, profileID stri
 	if snapDir == "" {
 		snapDir = s.snapshotDir(rt, prof.ID)
 	}
-	s.autoBackupHostBeforeSwitch(rt, prof.ID, prof.Fingerprint, snapDir)
+	preHost := HostCredentialInfo(rt, s.HomeDir)
+	preActiveID := s.ActiveProfileID(rt)
+	ownerID, ownerSnapDir := s.autoBackupHostBeforeSwitch(rt, prof.ID, prof.Fingerprint, snapDir)
+
+	s.mu.Lock()
+	if s.pendingLogins == nil {
+		s.pendingLogins = make(map[types.AgentRuntimeID]*pendingLoginState)
+	}
+	if cur := s.pendingLogins[rt]; cur != nil && cur.count > 0 {
+		cur.count++
+		cur.profileID = prof.ID
+	} else {
+		s.pendingLogins[rt] = &pendingLoginState{
+			count:               1,
+			profileID:           prof.ID,
+			preLoginActiveID:    preActiveID,
+			preLoginOwnerID:     ownerID,
+			preLoginBackupDir:   ownerSnapDir,
+			preLoginFingerprint: preHost.Fingerprint,
+		}
+	}
+	s.mu.Unlock()
+
 	if err := PrepareProfileLoginOnHost(rt, snapDir, s.HomeDir); err != nil {
+		s.releasePendingLogin(rt)
 		return err
 	}
 	s.mu.Lock()
@@ -738,11 +802,35 @@ func (s *AgentProfileStore) PrepareLogin(rt types.AgentRuntimeID, profileID stri
 	return s.persist(snapshot)
 }
 
+func (s *AgentProfileStore) releasePendingLogin(rt types.AgentRuntimeID) *pendingLoginState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.pendingLogins[rt]
+	if st == nil {
+		return nil
+	}
+	cp := *st
+	st.count--
+	if st.count <= 0 {
+		delete(s.pendingLogins, rt)
+	}
+	return &cp
+}
+
 // FinalizeLogin captures any newly written credentials after CLI login completes and restores the active profile on host.
 func (s *AgentProfileStore) FinalizeLogin(rt types.AgentRuntimeID, profileID string, beforeRestore ...func()) {
+	s.FinalizeLoginWithStatus(rt, profileID, true, beforeRestore...)
+}
+
+// FinalizeLoginWithStatus reconciles credentials after a CLI login attempt finishes (or is canceled/fails).
+// When loginOK is false (or when Antigravity OAuth did not write new credentials), it never steals the
+// previous host account into profileID, reverts an empty active profile back to the previous owner, and
+// preserves/restores the live host credentials so desktop apps stay signed in.
+func (s *AgentProfileStore) FinalizeLoginWithStatus(rt types.AgentRuntimeID, profileID string, loginOK bool, beforeRestore ...func()) {
 	if !SupportsHostVault(rt) || profileID == "" || profileID == types.SystemDefaultProfileID {
 		return
 	}
+	pending := s.releasePendingLogin(rt)
 	prof, ok := s.Get(rt, profileID)
 	if !ok {
 		return
@@ -751,11 +839,49 @@ func (s *AgentProfileStore) FinalizeLogin(rt types.AgentRuntimeID, profileID str
 	if snapDir == "" {
 		snapDir = s.snapshotDir(rt, prof.ID)
 	}
-	res, err := CaptureHostCredentials(rt, snapDir, s.HomeDir)
+
+	// Determine whether new credentials were actually written by the login command.
+	shouldCapture := loginOK
+	if shouldCapture && rt == types.RuntimeAntigravity {
+		curHost := HostCredentialInfo(rt, s.HomeDir)
+		if !curHost.Captured {
+			shouldCapture = false
+		} else if pending != nil && pending.preLoginFingerprint != "" && curHost.Fingerprint == pending.preLoginFingerprint && !prof.HasSnapshot {
+			// CLI exited without changing the live Antigravity keychain; do not capture the previous account into a brand-new profile.
+			shouldCapture = false
+		}
+	}
+
+	var res VaultCaptureResult
+	var err error
+	if shouldCapture {
+		res, err = CaptureHostCredentials(rt, snapDir, s.HomeDir)
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	s.mu.Lock()
 	activeID := s.activeProfiles[rt]
+	revertedActive := false
+	if !shouldCapture || err != nil || !res.Captured {
+		// If a brand-new profile was pre-activated before login and login did not complete, revert active pointer.
+		if activeID == prof.ID && !prof.HasSnapshot && pending != nil {
+			fallbackID := pending.preLoginOwnerID
+			if fallbackID == "" && pending.preLoginActiveID != "" && pending.preLoginActiveID != prof.ID {
+				fallbackID = pending.preLoginActiveID
+			}
+			if fallbackID != "" {
+				for i := range s.profiles {
+					if s.profiles[i].Runtime == rt && s.profiles[i].ID == fallbackID && s.profiles[i].HasSnapshot {
+						s.activeProfiles[rt] = fallbackID
+						activeID = fallbackID
+						revertedActive = true
+						break
+					}
+				}
+			}
+		}
+	}
+
 	var restoreSnapDir string
 	if activeID != "" && activeID != prof.ID && activeID != types.SystemDefaultProfileID {
 		for i := range s.profiles {
@@ -765,7 +891,11 @@ func (s *AgentProfileStore) FinalizeLogin(rt types.AgentRuntimeID, profileID str
 			}
 		}
 	}
-	if err == nil && res.Captured {
+	if restoreSnapDir == "" && pending != nil && pending.preLoginBackupDir != "" {
+		restoreSnapDir = pending.preLoginBackupDir
+	}
+
+	if shouldCapture && err == nil && res.Captured {
 		for i := range s.profiles {
 			if s.profiles[i].Runtime == rt && s.profiles[i].ID == prof.ID {
 				s.profiles[i].SnapshotDir = snapDir
@@ -787,7 +917,7 @@ func (s *AgentProfileStore) FinalizeLogin(rt types.AgentRuntimeID, profileID str
 	snapshot := s.snapshotLocked()
 	s.mu.Unlock()
 
-	if err == nil && res.Captured {
+	if shouldCapture && err == nil && res.Captured {
 		for _, fn := range beforeRestore {
 			if fn != nil {
 				fn()
@@ -796,16 +926,24 @@ func (s *AgentProfileStore) FinalizeLogin(rt types.AgentRuntimeID, profileID str
 	}
 
 	if activeID == prof.ID {
-		if err == nil && res.Captured {
+		if shouldCapture && err == nil && res.Captured {
 			_ = LinkProfileToHost(rt, snapDir, s.HomeDir)
+		} else if restoreSnapDir != "" {
+			curHost := HostCredentialInfo(rt, s.HomeDir)
+			if !curHost.Captured {
+				_ = LinkProfileToHost(rt, restoreSnapDir, s.HomeDir)
+			}
 		}
 	} else if restoreSnapDir != "" {
-		_ = LinkProfileToHost(rt, restoreSnapDir, s.HomeDir)
-	} else if activeID == "" {
-		ClearHostAndProfileCredentials(rt, "", true, s.HomeDir)
+		// Restore the previously active/host credentials (e.g. non-active login or System Default).
+		// Only write back if host actually changed or is missing, avoiding unnecessary keychain churn.
+		curHost := HostCredentialInfo(rt, s.HomeDir)
+		if pending == nil || !curHost.Captured || curHost.Fingerprint != pending.preLoginFingerprint {
+			_ = LinkProfileToHost(rt, restoreSnapDir, s.HomeDir)
+		}
 	}
 
-	if err == nil && res.Captured {
+	if (shouldCapture && err == nil && res.Captured) || revertedActive {
 		_ = s.persist(snapshot)
 	}
 }
@@ -1641,11 +1779,12 @@ func ProfileLoginCommand(rt types.AgentRuntimeID, profile *types.AgentLoginProfi
 
 // autoBackupHostBeforeSwitch ensures any active host login is saved into its owning profile
 // (or a newly auto-saved profile) before linking another account onto the host.
+// It returns the owning profile ID and its snapshot directory (when available).
 // If an in-place write overwrote targetSnapDir through a symlink, targetSnapDir is restored from its guard copy.
-func (s *AgentProfileStore) autoBackupHostBeforeSwitch(rt types.AgentRuntimeID, targetID, targetFingerprint, targetSnapDir string) {
+func (s *AgentProfileStore) autoBackupHostBeforeSwitch(rt types.AgentRuntimeID, targetID, targetFingerprint, targetSnapDir string) (string, string) {
 	hostInfo := HostCredentialInfo(rt, s.HomeDir)
 	if !hostInfo.Captured || hostInfo.Fingerprint == "" || hostInfo.Fingerprint == targetFingerprint {
-		return
+		return "", ""
 	}
 
 	hostPath, _ := HostAuthFilePath(rt, s.HomeDir)
@@ -1672,11 +1811,12 @@ func (s *AgentProfileStore) autoBackupHostBeforeSwitch(rt types.AgentRuntimeID, 
 			}
 		}
 	}
-	var ownerSnapDir string
+	var ownerID, ownerSnapDir string
 	if ownerIdx >= 0 {
+		ownerID = s.profiles[ownerIdx].ID
 		ownerSnapDir = s.profiles[ownerIdx].SnapshotDir
 		if ownerSnapDir == "" {
-			ownerSnapDir = s.snapshotDir(rt, s.profiles[ownerIdx].ID)
+			ownerSnapDir = s.snapshotDir(rt, ownerID)
 		}
 	}
 	s.mu.Unlock()
@@ -1702,15 +1842,26 @@ func (s *AgentProfileStore) autoBackupHostBeforeSwitch(rt types.AgentRuntimeID, 
 		if hostInfo.Account == "" {
 			label = "Previous Account"
 		}
-		_, _, _ = s.CaptureCurrent(rt, types.CaptureLoginProfileRequest{
+		if captured, _, err := s.CaptureCurrent(rt, types.CaptureLoginProfileRequest{
 			Label:    label,
 			Activate: false,
-		})
+		}); err == nil {
+			ownerID = captured.ID
+			s.mu.Lock()
+			for i := range s.profiles {
+				if s.profiles[i].Runtime == rt && s.profiles[i].ID == ownerID {
+					ownerSnapDir = s.profiles[i].SnapshotDir
+					break
+				}
+			}
+			s.mu.Unlock()
+		}
 	}
 
 	if overwroteTargetInPlace {
 		_ = RestoreProfileFromGuard(rt, targetSnapDir)
 	}
+	return ownerID, ownerSnapDir
 }
 
 // SanitizedProfile returns a copy of p with secret Env values removed and EnvKeys populated.

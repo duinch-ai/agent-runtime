@@ -10,7 +10,9 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS_DIR = os.path.join(ROOT, "assets")
 TRAY_DIR = os.path.join(ROOT, "cmd", "tray")
+WEBUI_STATIC_DIR = os.path.join(ROOT, "pkg", "webui", "static")
 os.makedirs(ASSETS_DIR, exist_ok=True)
+os.makedirs(WEBUI_STATIC_DIR, exist_ok=True)
 
 
 def draw_squircle_mask(size: int, margin: int, radius: int) -> Image.Image:
@@ -220,7 +222,14 @@ def main():
 
     win_ico = draw_windows_tray_ico()
     write_go_icon(os.path.join(TRAY_DIR, "icon_windows.go"), "windows", win_ico)
-    print(f"Generated {icns_path}, {png_path}, icon_unix.go ({len(unix_png)}B), icon_windows.go ({len(win_ico)}B)")
+
+    # Web UI favicons (multi-size ICO + 180x180 Apple Touch Icon)
+    web_ico_path = os.path.join(WEBUI_STATIC_DIR, "favicon.ico")
+    app_1024.save(web_ico_path, format="ICO", sizes=[(16, 16), (32, 32)])
+    apple_icon_path = os.path.join(WEBUI_STATIC_DIR, "apple-touch-icon.png")
+    app_1024.resize((180, 180), Image.Resampling.LANCZOS).save(apple_icon_path, format="PNG")
+
+    print(f"Generated {icns_path}, {png_path}, {web_ico_path}, {apple_icon_path}, icon_unix.go ({len(unix_png)}B), icon_windows.go ({len(win_ico)}B)")
 
 
 if __name__ == "__main__":
