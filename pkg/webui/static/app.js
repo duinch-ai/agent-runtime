@@ -890,6 +890,7 @@
       e.stopPropagation();
       openAcpModal();
     });
+    updateDock();
   }
 
   function findRuntime(id) {
@@ -1277,14 +1278,11 @@
         </button>
 
         <div class="detail-header">
-          <div id="detail-runtime-switcher-trigger" class="detail-title-group is-switcher" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(state.lang === "vi" ? "Chuyển đổi runtime" : "Switch runtime")}">
+          <div class="detail-title-group">
             <div class="brand-icon">${brandIcon(rt.id)}</div>
             <div class="detail-title-meta">
               <div class="row-title-line">
                 <h1 class="detail-title">${esc(rt.name)}</h1>
-                <span class="detail-switcher-caret" aria-hidden="true">
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
-                </span>
                 ${statusBadges(rt)}
               </div>
               <div class="row-subtitle mono detail-cli-sub">${esc(rt.cliCommand || rt.id)}</div>
@@ -1317,16 +1315,6 @@
 
     document.getElementById("back-btn").addEventListener("click", closeDetail);
 
-    const switcherTrigger = document.getElementById("detail-runtime-switcher-trigger");
-    switcherTrigger?.addEventListener("click", () => {
-      if (!isSplitViewport()) openRuntimeSwitcherModal();
-    });
-    switcherTrigger?.addEventListener("keydown", (e) => {
-      if (!isSplitViewport() && (e.key === "Enter" || e.key === " ")) {
-        e.preventDefault();
-        openRuntimeSwitcherModal();
-      }
-    });
 
     detailView.querySelectorAll("button.detail-tab[data-tab]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -1508,6 +1496,7 @@
     });
 
     bindProfileEvents(rt);
+    updateDock();
   }
 
   function renderProfilesSection(rt) {
@@ -3393,6 +3382,62 @@
     runtimeSwitcherModal.classList.remove("hidden");
     syncModalScrollLock();
   }
+
+  // Mobile bottom dock: fixed (non-scrolling) runtime icons + status dots + settings (<=767px).
+  function updateDock() {
+    const dockEl = document.getElementById("mobile-dock");
+    if (!dockEl) return;
+    const settingsOpen = !document.getElementById("settings-view")?.classList.contains("hidden");
+    const show = !isSplitViewport() && Boolean(state.selectedId || settingsOpen) && state.runtimes.length > 0;
+    document.body.classList.toggle("has-dock", show);
+    dockEl.classList.toggle("hidden", !show);
+    if (!show) {
+      dockEl.innerHTML = "";
+      return;
+    }
+    const isVi = state.lang === "vi";
+    const rank = (r) => (!r.installed ? 2 : hasDiagnostic(r, "runtime-incompatible") ? 1 : 0);
+    const sorted = [...state.runtimes].sort((a, b) => {
+      const d = rank(a) - rank(b);
+      return d !== 0 ? d : String(a.name || a.id).localeCompare(String(b.name || b.id), undefined, { sensitivity: "base" });
+    });
+    const MAX_ITEMS = 4;
+    const overflow = sorted.length > MAX_ITEMS;
+    const shown = overflow ? sorted.slice(0, MAX_ITEMS - 1) : sorted;
+    const items = shown.map((r) => {
+      const active = !settingsOpen && r.id === state.selectedId;
+      const tone = runtimeHealthInfo(r).tone;
+      const dotTone = tone === "crit" ? "crit" : tone === "warn" ? "warn" : tone === "idle" ? "idle" : "ok";
+      return `<button type="button" class="dock-btn ${active ? "active" : ""}" data-dock-rt="${esc(r.id)}" aria-label="${esc(r.name)}" aria-current="${active ? "page" : "false"}">
+        <span class="brand-icon">${brandIcon(r.id)}</span>
+        <span class="dock-dot dock-dot-${dotTone}" aria-hidden="true"></span>
+      </button>`;
+    });
+    if (overflow) {
+      items.push(`<button type="button" class="dock-btn" data-dock-more="1" aria-label="${esc(isVi ? "Thêm runtime" : "More runtimes")}">
+        <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>
+      </button>`);
+    }
+    items.push(`<button type="button" class="dock-btn ${settingsOpen ? "active" : ""}" data-dock-settings="1" aria-label="${esc(isVi ? "Cài đặt" : "Settings")}">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>`);
+    dockEl.innerHTML = items.join("");
+  }
+
+  document.getElementById("mobile-dock")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    if (btn.dataset.dockRt) {
+      const settingsOpen = !document.getElementById("settings-view")?.classList.contains("hidden");
+      if (btn.dataset.dockRt !== state.selectedId || settingsOpen) {
+        openDetail(btn.dataset.dockRt, state.detailTab || "overview");
+      }
+    } else if (btn.dataset.dockMore) {
+      openRuntimeSwitcherModal();
+    } else if (btn.dataset.dockSettings) {
+      openSettingsModal(true);
+    }
+  });
 
   document.getElementById("runtime-switcher-close")?.addEventListener("click", closeRuntimeSwitcherModal);
   runtimeSwitcherModal?.addEventListener("click", (e) => {

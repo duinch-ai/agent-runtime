@@ -3791,21 +3791,6 @@ body.embed .shell {
 }
 
 @media (max-width: 767px) {
-  .detail-title-group.is-switcher {
-    cursor: pointer;
-    padding: 3px 6px 3px 3px;
-    border-radius: 10px;
-    transition: background 140ms ease;
-  }
-
-  .detail-title-group.is-switcher:active {
-    background: rgba(255, 255, 255, 0.07);
-  }
-
-  .detail-switcher-caret {
-    display: inline-flex;
-    align-items: center;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3816,4 +3801,90 @@ body.embed .shell {
     transition: opacity 100ms ease;
     transform: translate(-50%, 0);
   }
+}
+
+/* Mobile bottom dock: fixed runtime icons + status dots + settings (<= 767px) */
+.mobile-dock {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .mobile-dock {
+    display: flex;
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    z-index: 60;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+    border-radius: 22px;
+    background: rgba(22, 22, 26, 0.9);
+    -webkit-backdrop-filter: blur(20px);
+    backdrop-filter: blur(20px);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  }
+
+  .mobile-dock.hidden {
+    display: none;
+  }
+
+  body.has-dock .shell {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+
+  body.has-dock .toast {
+    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .dock-btn {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 46px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 16px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+  }
+
+  .dock-btn:active {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .dock-btn.active {
+    background: rgba(59, 130, 246, 0.2);
+    color: #ffffff;
+  }
+
+  .dock-btn .brand-icon {
+    width: 26px;
+    height: 26px;
+    border: none;
+    background: none;
+    border-radius: 0;
+  }
+
+  .dock-dot {
+    position: absolute;
+    top: 8px;
+    left: calc(50% + 10px);
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 2px solid #16161a;
+    box-sizing: content-box;
+    transform: translate(-50%, 0);
+  }
+
+  .dock-dot-ok { background: var(--success); }
+  .dock-dot-warn { background: var(--warn); }
+  .dock-dot-crit { background: var(--danger); }
+  .dock-dot-idle { background: #71717a; }
 }
