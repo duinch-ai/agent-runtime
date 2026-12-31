@@ -752,17 +752,21 @@
     return `<span class="health-pill health-pill-${info.tone}">${hasDot ? `<span class="health-pill-dot" aria-hidden="true"></span>` : ""}${esc(info.label)}</span>`;
   }
 
-  function renderList() {
+  function getSortedRuntimes() {
     const availabilityRank = (rt) => {
       if (!rt.installed) return 2;
       if (hasDiagnostic(rt, "runtime-incompatible")) return 1;
       return 0;
     };
-    const sortedRuntimes = [...state.runtimes].sort((a, b) => {
+    return [...state.runtimes].sort((a, b) => {
       const rankDiff = availabilityRank(a) - availabilityRank(b);
       if (rankDiff !== 0) return rankDiff;
       return String(a.name || a.id).localeCompare(String(b.name || b.id), undefined, { sensitivity: "base" });
     });
+  }
+
+  function renderList() {
+    const sortedRuntimes = getSortedRuntimes();
     const rows = sortedRuntimes.map((rt) => {
       const sub = statusSubtitle(rt);
       const incompatible = hasDiagnostic(rt, "runtime-incompatible");
@@ -2772,13 +2776,8 @@
           } else if (eventType === "runtime" && payload.id) {
             seenIds.add(payload.id);
             upsertRuntimeOrdered(payload);
-            const settingsOpen = !document.getElementById("settings-view")?.classList.contains("hidden");
-            if (isSplitViewport() && !state.selectedId && !settingsOpen && payload.installed) {
-              openDetail(payload.id, "accounts");
-            } else {
-              renderList();
-              if (state.selectedId === payload.id) renderDetail();
-            }
+            renderList();
+            if (state.selectedId === payload.id) renderDetail();
           }
         }
       }
@@ -2802,7 +2801,7 @@
         refreshBtn.classList.remove("spinning");
         const settingsOpen = !document.getElementById("settings-view")?.classList.contains("hidden");
         if (isSplitViewport() && !state.selectedId && !settingsOpen && state.runtimes.length > 0) {
-          const firstRt = state.runtimes.find((r) => r.installed) || state.runtimes[0];
+          const firstRt = getSortedRuntimes()[0];
           openDetail(firstRt.id, "accounts");
         } else {
           if (state.runtimes.length > 0) renderList();
@@ -3180,7 +3179,7 @@
     settingsView.classList.add("hidden");
     document.getElementById("sidebar-settings-btn")?.classList.remove("active");
     if (isSplitViewport() && state.runtimes.length > 0) {
-      const firstRt = state.runtimes.find((r) => r.installed) || state.runtimes[0];
+      const firstRt = getSortedRuntimes()[0];
       openDetail(firstRt.id, "accounts");
       return;
     }
@@ -3404,11 +3403,7 @@
       return;
     }
     const isVi = state.lang === "vi";
-    const rank = (r) => (!r.installed ? 2 : hasDiagnostic(r, "runtime-incompatible") ? 1 : 0);
-    const sorted = [...state.runtimes].sort((a, b) => {
-      const d = rank(a) - rank(b);
-      return d !== 0 ? d : String(a.name || a.id).localeCompare(String(b.name || b.id), undefined, { sensitivity: "base" });
-    });
+    const sorted = getSortedRuntimes();
     const MAX_ITEMS = 4;
     const overflow = sorted.length > MAX_ITEMS;
     const shown = overflow ? sorted.slice(0, MAX_ITEMS - 1) : sorted;
