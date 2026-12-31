@@ -186,6 +186,9 @@ func (s *AgentProfileStore) Get(rt types.AgentRuntimeID, profileID string) (type
 func (s *AgentProfileStore) List(rt types.AgentRuntimeID) []types.AgentLoginProfile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.smartSort[rt] {
+		s.sortProfilesOptimalLocked(rt)
+	}
 	activeID := s.activeProfiles[rt]
 	out := make([]types.AgentLoginProfile, 0)
 	for i := range s.profiles {
@@ -1023,6 +1026,7 @@ func (s *AgentProfileStore) sortProfilesOptimalLocked(rt types.AgentRuntimeID) {
 		return
 	}
 	nowUnix := time.Now().Unix()
+	activeID := s.activeProfiles[rt]
 	isUsable := func(p types.AgentLoginProfile) bool {
 		if p.AuthStatus != types.AuthSignedIn {
 			return false
@@ -1041,6 +1045,12 @@ func (s *AgentProfileStore) sortProfilesOptimalLocked(rt types.AgentRuntimeID) {
 		ea, eb := isPrimaryQuotaExhausted(a.Limits, nowUnix), isPrimaryQuotaExhausted(b.Limits, nowUnix)
 		if ea != eb {
 			return !ea
+		}
+		if !ea {
+			aa, ab := activeID != "" && a.ID == activeID, activeID != "" && b.ID == activeID
+			if aa != ab {
+				return aa
+			}
 		}
 		ra, pa := longWindowStats(a.Limits, nowUnix)
 		rb, pb := longWindowStats(b.Limits, nowUnix)
@@ -1129,14 +1139,17 @@ func (s *AgentProfileStore) MaybeAutoSwitch(rt types.AgentRuntimeID) (*types.Age
 		s.mu.Unlock()
 		return nil, false
 	}
+	if s.smartSort[rt] {
+		s.sortProfilesOptimalLocked(rt)
+	}
 	activeID := s.activeProfiles[rt]
 	exhausted := false
 	if activeID == "" || activeID == types.SystemDefaultProfileID {
-		exhausted = isQuotaExhausted(s.systemAuth[rt].Limits, nowUnix)
+		exhausted = isPrimaryQuotaExhausted(s.systemAuth[rt].Limits, nowUnix)
 	} else {
 		for _, p := range s.profiles {
 			if p.Runtime == rt && p.ID == activeID {
-				exhausted = isQuotaExhausted(p.Limits, nowUnix)
+				exhausted = isPrimaryQuotaExhausted(p.Limits, nowUnix)
 				break
 			}
 		}
@@ -1157,7 +1170,7 @@ func (s *AgentProfileStore) MaybeAutoSwitch(rt types.AgentRuntimeID) (*types.Age
 		if SupportsHostVault(rt) && !p.HasSnapshot {
 			continue
 		}
-		if isQuotaExhausted(p.Limits, nowUnix) {
+		if isPrimaryQuotaExhausted(p.Limits, nowUnix) {
 			continue
 		}
 		candidateID = p.ID
@@ -1260,6 +1273,9 @@ func (s *AgentProfileStore) Switch(rt types.AgentRuntimeID, profileID string) (*
 		account = cp.Account
 		authStatus = cp.AuthStatus
 		billing = cp.Billing
+	}
+	if s.smartSort[rt] {
+		s.sortProfilesOptimalLocked(rt)
 	}
 
 	s.appendHistoryLocked(types.AgentLoginHistoryEntry{

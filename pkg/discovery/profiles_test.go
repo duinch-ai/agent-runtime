@@ -164,3 +164,62 @@ func TestSortOptimalExpired100TreatedAsAvailableAndLowerUsageWinsTie(t *testing.
 		}
 	}
 }
+
+func TestSortOptimalPinsHealthyActiveAndListReSortsLive(t *testing.T) {
+	now := time.Now().Unix()
+	store := NewAgentProfileStore(filepath.Join(t.TempDir(), "profiles.json"))
+	store.smartSort[types.RuntimeAntigravity] = true
+	store.activeProfiles[types.RuntimeAntigravity] = "active-healthy"
+
+	// Intentionally store in stale order (exhausted first).
+	store.profiles = []types.AgentLoginProfile{
+		{
+			ID:          "exhausted",
+			Runtime:     types.RuntimeAntigravity,
+			Label:       "chungnh33@gmail.com",
+			AuthStatus:  types.AuthSignedIn,
+			HasSnapshot: true,
+			Limits: []types.AgentUsageLimit{
+				{ID: "gemini-7d", Label: "Gemini 7d", WindowMinutes: 10080, UsedPercent: 100, ResetsAt: now + 4*86400},
+			},
+		},
+		{
+			ID:          "healthy-earlier",
+			Runtime:     types.RuntimeAntigravity,
+			Label:       "nchung.dev@gmail.com",
+			AuthStatus:  types.AuthSignedIn,
+			HasSnapshot: true,
+			Limits: []types.AgentUsageLimit{
+				{ID: "gemini-7d", Label: "Gemini 7d", WindowMinutes: 10080, UsedPercent: 98, ResetsAt: now + 6*86400},
+			},
+		},
+		{
+			ID:          "active-healthy",
+			Runtime:     types.RuntimeAntigravity,
+			Label:       "chung3396@gmail.com",
+			AuthStatus:  types.AuthSignedIn,
+			HasSnapshot: true,
+			Limits: []types.AgentUsageLimit{
+				{ID: "gemini-7d", Label: "Gemini 7d", WindowMinutes: 10080, UsedPercent: 53, ResetsAt: now + 6*86400 + 21600},
+			},
+		},
+	}
+
+	listed := store.List(types.RuntimeAntigravity)
+	want := []string{"active-healthy", "healthy-earlier", "exhausted"}
+	for i, w := range want {
+		if listed[i].ID != w {
+			t.Fatalf("healthy active index %d: got %s, want %s", i, listed[i].ID, w)
+		}
+	}
+
+	// If active account becomes exhausted, it must drop below healthy accounts.
+	store.activeProfiles[types.RuntimeAntigravity] = "exhausted"
+	listed = store.List(types.RuntimeAntigravity)
+	wantExhaustedActive := []string{"healthy-earlier", "active-healthy", "exhausted"}
+	for i, w := range wantExhaustedActive {
+		if listed[i].ID != w {
+			t.Fatalf("exhausted active index %d: got %s, want %s", i, listed[i].ID, w)
+		}
+	}
+}
