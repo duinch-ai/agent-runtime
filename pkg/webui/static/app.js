@@ -738,6 +738,14 @@
     return { tone: "ok", label: isVi ? "Sẵn sàng" : "Ready", maxPct };
   }
 
+  function runtimeSignedInDotTone(rt) {
+    if (!rt.installed || hasDiagnostic(rt, "runtime-incompatible") || hasDiagnostic(rt, "signed-out") || rt.auth?.status !== "signed-in") {
+      return null;
+    }
+    const health = runtimeHealthInfo(rt);
+    return health.tone === "crit" ? "crit" : health.tone === "warn" ? "warn" : "ok";
+  }
+
   function renderHealthPill(rt) {
     const info = runtimeHealthInfo(rt);
     const hasDot = info.tone !== "idle";
@@ -769,7 +777,7 @@
         : "";
       const health = runtimeHealthInfo(rt);
       const primaryPct = health.maxPct != null ? health.maxPct : null;
-      const dotTone = health.tone === "crit" ? "crit" : health.tone === "warn" ? "warn" : "ok";
+      const dotTone = runtimeSignedInDotTone(rt);
       const isSelectedRow = state.selectedId === rt.id;
       const profCount = Math.max(Number(rt.profilesCount || 0), (rt.profiles || []).length, isSignedIn ? 1 : 0);
       const activeLimits = isSignedIn ? (rt.limits || []).filter((l) => !isLimitUnavailable(l)).slice(0, 2) : [];
@@ -814,7 +822,7 @@
           <div class="bento-status-wrap">${renderHealthPill(rt)}</div>
           <div class="sidebar-metric">
             ${primaryPct != null ? `<span class="sidebar-pct">${primaryPct}%</span>` : ""}
-            <span class="sidebar-dot sidebar-dot-${dotTone}" aria-hidden="true"></span>
+            ${dotTone ? `<span class="sidebar-dot sidebar-dot-${dotTone}" aria-hidden="true"></span>` : ""}
           </div>
         </div>
         <div class="bento-card-meta">
@@ -3335,7 +3343,7 @@
       .map((r) => {
         const active = r.id === state.selectedId;
         const health = runtimeHealthInfo(r);
-        const dotTone = health.tone === "crit" ? "crit" : health.tone === "warn" ? "warn" : "ok";
+        const dotTone = runtimeSignedInDotTone(r);
         const pctHtml = health.maxPct != null ? `<span class="sidebar-pct">${health.maxPct}%</span>` : "";
         return `<button type="button" class="switcher-item ${active ? "active" : ""}" data-switch-rt="${esc(r.id)}">
           <div class="switcher-item-lead">
@@ -3347,7 +3355,7 @@
           </div>
           <div class="switcher-item-right">
             ${pctHtml}
-            <span class="sidebar-dot sidebar-dot-${dotTone}" aria-hidden="true"></span>
+            ${dotTone ? `<span class="sidebar-dot sidebar-dot-${dotTone}" aria-hidden="true"></span>` : ""}
           </div>
         </button>`;
       })
@@ -3406,11 +3414,10 @@
     const shown = overflow ? sorted.slice(0, MAX_ITEMS - 1) : sorted;
     const items = shown.map((r) => {
       const active = !settingsOpen && r.id === state.selectedId;
-      const tone = runtimeHealthInfo(r).tone;
-      const dotTone = tone === "crit" ? "crit" : tone === "warn" ? "warn" : tone === "idle" ? "idle" : "ok";
+      const dotTone = runtimeSignedInDotTone(r);
       return `<button type="button" class="dock-btn ${active ? "active" : ""}" data-dock-rt="${esc(r.id)}" aria-label="${esc(r.name)}" aria-current="${active ? "page" : "false"}">
         <span class="brand-icon">${brandIcon(r.id)}</span>
-        <span class="dock-dot dock-dot-${dotTone}" aria-hidden="true"></span>
+        ${dotTone ? `<span class="dock-dot dock-dot-${dotTone}" aria-hidden="true"></span>` : ""}
       </button>`;
     });
     if (overflow) {
