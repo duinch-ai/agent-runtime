@@ -288,7 +288,7 @@ func TestVaultCaptureRestoreAndAutoBackupNoOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !created || !p1.HasSnapshot || p1.Label != "acc1@acme.com" || p1.Account != "acc1@acme.com" {
+	if !created || !p1.HasSnapshot || p1.Label != "" || p1.Account != "acc1@acme.com" {
 		t.Fatalf("unexpected captured profile 1: created=%v %+v", created, p1)
 	}
 
@@ -471,7 +471,7 @@ func TestAntigravityVaultCaptureSwitchAndLogout(t *testing.T) {
 	store.AutoScanAndLink(types.RuntimeAntigravity)
 
 	profs := store.List(types.RuntimeAntigravity)
-	if len(profs) != 1 || profs[0].Account != "agy1@gmail.com" || profs[0].Label != "agy1@gmail.com" || !profs[0].HasSnapshot {
+	if len(profs) != 1 || profs[0].Account != "agy1@gmail.com" || profs[0].Label != "" || !profs[0].HasSnapshot {
 		t.Fatalf("expected auto-captured Antigravity profile 1, got %+v", profs)
 	}
 	p1ID := profs[0].ID
@@ -580,7 +580,8 @@ func TestAutoSwitchPriorityAndQuota(t *testing.T) {
 		t.Fatalf("expected auto-switch to id1 (%s), got %s", id1, gotActive)
 	}
 
-	// Test SortOptimal: earliest 7d reset comes first
+	// Test SortOptimal: healthy active account (id1) comes first, then healthy accounts by earliest 7d reset (id3),
+	// with exhausted 100% accounts (id2) demoted below healthy accounts.
 	now := time.Now()
 	store.SyncLimits(types.RuntimeAntigravity, id1, []types.AgentUsageLimit{
 		{ID: "gemini-weekly", Label: "Gemini 7d", UsedPercent: 10, WindowMinutes: 10080, ResetsAt: now.Add(72 * time.Hour).Unix()},
@@ -595,7 +596,7 @@ func TestAutoSwitchPriorityAndQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	opt := store.List(types.RuntimeAntigravity)
-	if opt[0].ID != id2 || opt[1].ID != id3 || opt[2].ID != id1 {
-		t.Fatalf("expected optimal order [id2, id3, id1], got [%s, %s, %s]", opt[0].ID, opt[1].ID, opt[2].ID)
+	if opt[0].ID != id1 || opt[1].ID != id3 || opt[2].ID != id2 {
+		t.Fatalf("expected optimal order [id1, id3, id2], got [%s, %s, %s]", opt[0].ID, opt[1].ID, opt[2].ID)
 	}
 }
