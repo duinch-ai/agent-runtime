@@ -54,3 +54,24 @@ func TestUpdateLabelKeepsAccountAndAllowsClearing(t *testing.T) {
 		t.Fatalf("display name = %q", got)
 	}
 }
+
+func TestDuplicateAccountNewestOverwritesOlder(t *testing.T) {
+	s := NewAgentProfileStore(t.TempDir())
+	rt := types.RuntimeAntigravity
+	s.profiles = []types.AgentLoginProfile{
+		{ID: "old", Runtime: rt, Account: "Me@Gmail.com", Label: "Work", LastLoginAt: "2026-01-01T00:00:00Z"},
+		{ID: "mid", Runtime: rt, Account: "other@x.com"},
+		{ID: "new", Runtime: rt, Account: "me@gmail.com", LastLoginAt: "2026-02-01T00:00:00Z", Fingerprint: "fp2"},
+	}
+	s.activeProfiles[rt] = "old"
+	snap := s.snapshotLocked()
+	if len(snap.Profiles) != 2 || snap.Profiles[0].ID != "new" || snap.Profiles[1].ID != "mid" {
+		t.Fatalf("unexpected profiles: %+v", snap.Profiles)
+	}
+	if snap.Profiles[0].Label != "Work" || snap.Profiles[0].Fingerprint != "fp2" {
+		t.Fatalf("newest must win and inherit label: %+v", snap.Profiles[0])
+	}
+	if snap.ActiveProfiles[rt] != "new" {
+		t.Fatalf("active not moved: %v", snap.ActiveProfiles)
+	}
+}

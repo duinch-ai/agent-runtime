@@ -1505,6 +1505,7 @@ func (s *AgentProfileStore) appendHistoryLocked(entry types.AgentLoginHistoryEnt
 }
 
 func (s *AgentProfileStore) snapshotLocked() profilesFile {
+	s.enforceUniqueAccountsLocked()
 	active := make(map[types.AgentRuntimeID]string, len(s.activeProfiles))
 	for k, v := range s.activeProfiles {
 		active[k] = v
@@ -1817,4 +1818,68 @@ func ProfileDisplayName(p types.AgentLoginProfile) string {
 		return p.Account
 	}
 	return p.Label
+}
+
+// enforceUniqueAccountsLocked guarantees at most one profile per (runtime, login email).
+// When duplicates exist the most recently logged-in profile overwrites the older ones: it takes the
+// earliest slot in the list, inherits the older label when it has none, and takes over the active
+// pointer. Superseded profiles and their vault directories are removed. Caller must hold s.mu.
+func (s *AgentProfileStore) enforceUniqueAccountsLocked() {
+	type key struct {
+		rt  types.AgentRuntimeID
+		acc string
+	}
+	groups := map[key][]int{}
+	for i, p := range s.profiles {
+		if p.Account == "" {
+			continue
+		}
+		k := key{p.Runtime, strings.ToLower(p.Account)}
+		groups[k] = append(groups[k], i)
+	}
+	drop := map[int]bool{}
+	for k, idxs := range groups {
+		if len(idxs) < 2 {
+			continue
+		}
+		keep := idxs[0]
+		for _, i := range idxs[1:] {
+			if s.profiles[i].LastLoginAt >= s.profiles[keep].LastLoginAt {
+				keep = i
+			}
+		}
+		first := idxs[0]
+		for _, i := range idxs {
+			if i == keep {
+				continue
+			}
+			old := s.profiles[i]
+			if s.profiles[keep].Label == "" {
+				s.profiles[keep].Label = old.Label
+			}
+			if s.activeProfiles[k.rt] == old.ID {
+				s.activeProfiles[k.rt] = s.profiles[keep].ID
+			}
+			for _, dir := range []string{old.ConfigDir, old.SnapshotDir} {
+				if dir != "" && dir != s.profiles[keep].ConfigDir && dir != s.profiles[keep].SnapshotDir && isSubpath(s.dataDir, dir) {
+					_ = os.RemoveAll(dir)
+				}
+			}
+			drop[i] = true
+		}
+		if keep != first {
+			s.profiles[first], s.profiles[keep] = s.profiles[keep], s.profiles[first]
+			drop[keep], drop[first] = drop[first], drop[keep]
+		}
+	}
+	if len(drop) == 0 {
+		return
+	}
+	out := s.profiles[:0:0]
+	for i, p := range s.profiles {
+		if !drop[i] {
+			out = append(out, p)
+		}
+	}
+	s.profiles = out
 }
