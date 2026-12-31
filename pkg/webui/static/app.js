@@ -3649,8 +3649,8 @@
       const settingsOpen = !settingsView?.classList.contains("hidden");
       if (splitMQ.matches) {
         listView.classList.remove("hidden");
-        if (!state.selectedId && !settingsOpen && state.runtimes.length > 0) {
-          const firstRt = state.runtimes.find((r) => r.installed) || state.runtimes[0];
+        if (!state.loadingRuntimes && !state.selectedId && !settingsOpen && state.runtimes.length > 0) {
+          const firstRt = getSortedRuntimes()[0];
           openDetail(firstRt.id, "accounts");
           return;
         }

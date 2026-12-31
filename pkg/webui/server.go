@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
@@ -476,8 +477,32 @@ func (s *Server) routes() {
 	if err != nil {
 		panic(err)
 	}
+	indexHTML := buildVersionedIndexHTML(sub)
 	fileServer := http.FileServer(http.FS(sub))
-	s.mux.Handle("/", fileServer)
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(indexHTML)
+			return
+		}
+		fileServer.ServeHTTP(w, r)
+	})
+}
+
+func buildVersionedIndexHTML(sub fs.FS) []byte {
+	raw, err := fs.ReadFile(sub, "index.html")
+	if err != nil {
+		return nil
+	}
+	h := sha256.New()
+	for _, name := range []string{"app.js", "styles.css"} {
+		if b, err := fs.ReadFile(sub, name); err == nil {
+			h.Write(b)
+		}
+	}
+	ver := hex.EncodeToString(h.Sum(nil))[:10]
+	return []byte(strings.ReplaceAll(string(raw), "__ASSET_VERSION__", ver))
 }
 
 var validAppIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
